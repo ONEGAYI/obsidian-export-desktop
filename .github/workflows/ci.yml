@@ -91,6 +91,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4
       - uses: ./.github/actions/setup-ci
       - run: cargo test
+      - run: cargo test --locked --no-default-features --test cli_test
 
   coverage:
     name: Code coverage

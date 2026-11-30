@@ -11,9 +11,11 @@ mod context;
 mod diagrams;
 mod excalidraw;
 mod frontmatter;
+mod heading_slug;
 mod linkcheck;
 pub mod postprocessors;
 mod references;
+#[cfg(feature = "update")]
 mod update;
 mod walker;
 
@@ -33,6 +35,7 @@ use diagrams::{DiagramState, DiagramToolset, ToolResolutionError};
 use filetime::set_file_mtime;
 use frontmatter::{frontmatter_from_str, frontmatter_to_str};
 pub use frontmatter::{Frontmatter, FrontmatterStrategy};
+use heading_slug::format_anchor;
 pub use linkcheck::{CheckSummary, LinkCheckReport, LinkCheckStatus, LinkKind};
 use pathdiff::diff_paths;
 use pulldown_cmark::{CodeBlockKind, CowStr, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
@@ -41,6 +44,7 @@ use rayon::prelude::*;
 use references::{ObsidianNoteReference, RefParser, RefParserState, RefType};
 use snafu::{ResultExt, Snafu};
 use unicode_normalization::UnicodeNormalization;
+#[cfg(feature = "update")]
 pub use update::{
     check_update,
     check_update_with_fallback,
@@ -2234,28 +2238,6 @@ fn normalize_lexically(path: &Path) -> PathBuf {
     normalized
 }
 
-/// Generate a URL fragment for a section reference.
-///
-/// Delegates to the `github-slugger` crate so that generated anchors match
-/// what common Markdown renderers such as GitHub and VS Code's preview
-/// produce for a given heading: Unicode letters and digits (including CJK)
-/// are kept as-is, underscores and hyphens are kept, each whitespace
-/// character becomes a hyphen, and punctuation — ASCII or fullwidth — is
-/// stripped outright without leaving a hyphen behind. Vectors for this
-/// behavior were captured from live GitHub rendering (see
-/// `test_format_anchor_matches_github_slugger`).
-///
-/// This function is stateless and therefore does not append GitHub's `-1`,
-/// `-2`, … disambiguation suffixes for duplicate headings within a document;
-/// a link reference always targets the first matching heading, whose slug
-/// needs no suffix. Document-level suffixes only matter when *verifying*
-/// hand-written fragments (the link checker slugs a target's headings in
-/// document order with a stateful slugger). Leading and trailing whitespace
-/// is trimmed first, matching VS Code's preview.
-fn format_anchor(section: &str) -> String {
-    github_slugger::slug(section.trim())
-}
-
 /// Render an error and its full source chain as a single string, so event consumers
 /// see the root cause (e.g. "Failed to export 'x.md': Failed to decode YAML frontmatter
 /// in 'x.md': ...") instead of only the outermost message.
@@ -3092,6 +3074,12 @@ mod tests {
         assert_eq!(format_anchor("1.1.1 C"), "111-c");
         assert_eq!(format_anchor("1.2.3.4"), "1234");
         assert_eq!(format_anchor("this--or-that"), "this--or-that");
+    }
+
+    #[test]
+    fn test_format_anchor_keeps_letterlike_symbols_and_contextual_case() {
+        assert_eq!(format_anchor("  Aⓐ—_ ١² …\tB  "), "aⓐ_-١-b");
+        assert_eq!(format_anchor("ΟΣ"), "ος");
     }
 
     #[test]

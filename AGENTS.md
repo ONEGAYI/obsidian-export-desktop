@@ -27,6 +27,7 @@
 - 远端策略已定：fork 上游 zoni/obsidian-export 并改名为 [ONEGAYI/obsidian-export-desktop](https://github.com/ONEGAYI/obsidian-export-desktop)。`origin` 指向 fork（SSH，桌面端开发主远端），`upstream` 指向上游（同步用）。
 - `desktop` 分支直接推送 fork；面向上游的 issue/commit/PR 使用英文（贡献上游时走 PR），本地自有提交与文档使用中文。
 - **发布（fork 现状）**：**版本方案是 CalVer `YY.MM.PATCH`**——前两段是发布当月的年月（日历时间戳、不承载语义，勿按 SemVer 理解成「minor 进位表示新功能」），第三段是该月内第几次发布（功能新增与 Bug 修复同样只递增此位），**版本不得跳月**（2026 年 9 月的发布都是 26.9.x）。发布操作、towncrier 片段规范与全部实况教训（tag 触发与 dispatch 叠加、runner 紧张不等、Windows 产物本地双路构建、`target/distrib/` 旧残留、分支与 tag 分开推等）集中在 [docs/Release-checklist.md](docs/Release-checklist.md)。片段生命周期一句话：PR 合并时登记 `changelog.d/<PR>.<type>.md`、下次发布时被 towncrier 消费——目录里存在上次发布之后登记的片段是**正常待发状态**，不是残留。本地直合 desktop 的变更要拿 PR 号供 CHANGELOG 引用时：先推 feature 分支并 `gh pr create`，再推 desktop——GitHub 检测 head commits 已可达 base 会自动标记 merged（PR #34 即此法所得）。
+- **双版本发布与附件说明**：发布或编写 Release notes 时，使用[发布说明模板](docs/Release-notes-template.md)。同一平台的 CLI 完整版和精简版必须一起上架。
 - **README 是双语的**：`bash docs/generate.sh` 用 obsidian-export 自身导出 docs vault，展开 `docs/_combined.md` 与 `docs/_combined.zh.md` 生成根 `README.md`（英文）与 `README.zh.md`（中文），两份顶部互为语言入口。改 README 一律改 `docs/` 下对应源（中文为 `.zh.md` 成对文件）再重新生成，禁止直接编辑产物；两语言版本内容需人工保持对照。
 - 注意 gh CLI 在本仓库目录下无默认 repo 时会解析到 upstream：查 fork 的 release/run 一律带 `-R ONEGAYI/obsidian-export-desktop`。
 - **CI 工具链与文件坑（本地全绿 ≠ CI 绿）**：
@@ -192,41 +193,42 @@ obsidian-export-desktop/
 │   └── vite.config.ts      # Vite 配置，适配 Tauri 开发
 ├── dist-workspace.toml     # cargo-dist 发布工作区配置
 ├── docs/                   # 项目文档（mdBook+fork）
-│   ├── .obsidian/              # Obsidian 编辑器工作区配置
-│   ├── _combined.md            # README 生成的章节嵌入清单
-│   ├── _combined.zh.md         # 中文 README 章节嵌入清单
-│   ├── _edit-warning.md        # 勿直接编辑 README 的警告块
-│   ├── _edit-warning.zh.md     # 中文版勿直接编辑警告块
-│   ├── agents/                 # 工程技能工作流约定
+│   ├── .obsidian/                # Obsidian 编辑器工作区配置
+│   ├── _combined.md              # README 生成的章节嵌入清单
+│   ├── _combined.zh.md           # 中文 README 章节嵌入清单
+│   ├── _edit-warning.md          # 勿直接编辑 README 的警告块
+│   ├── _edit-warning.zh.md       # 中文版勿直接编辑警告块
+│   ├── agents/                   # 工程技能工作流约定
 │   │   ├── code-review.md       # 审查子代理派发约定
 │   │   ├── domain.md            # 领域文档读取与术语约定
 │   │   ├── issue-tracker.md     # GitHub规格与任务管理约定
 │   │   └── visual-acceptance.md # 视觉验收代测交接约定
-│   ├── BUILD.md                # 中文构建指南（CLI 与桌面端）
-│   ├── CHANGELOG.md            # 指向根变更日志的指针文件
-│   ├── changes.md              # 更新日志引导页
-│   ├── changes.zh.md           # 中文更新日志引导页
-│   ├── contribute.md           # 贡献引导页
-│   ├── contribute.zh.md        # 中文贡献引导页
-│   ├── CONTRIBUTING.md         # 指向根贡献指南的指针文件
-│   ├── desktop.md              # Tauri 桌面端功能介绍
-│   ├── desktop.zh.md           # 中文桌面端功能介绍
-│   ├── generate.sh             # 双语 README 生成脚本
-│   ├── installation.md         # 安装与升级指南
-│   ├── installation.zh.md      # 中文安装与升级指南
-│   ├── intro.md                # 项目简介与核心特性列表
-│   ├── intro.zh.md             # 中文简介与核心特性列表
-│   ├── known-limitations.zh.md # 已知限制与设计取舍细说（中文单份）
-│   ├── license.md              # 许可证说明
-│   ├── license.zh.md           # 中文许可证说明
-│   ├── Release-checklist.md    # 发布流程检查清单
-│   ├── sidecar-events.md       # 边车 JSON 事件流契约文档
-│   ├── usage-advanced.md       # CLI 高级选项与技巧
-│   ├── usage-advanced.zh.md    # 中文高级选项与技巧
-│   ├── usage-basic.md          # CLI 基本用法说明
-│   ├── usage-basic.zh.md       # 中文基本用法说明
-│   ├── usage-library.md        # Rust 库使用指引
-│   └── usage-library.zh.md     # 中文库使用指引
+│   ├── BUILD.md                  # 中文构建指南（CLI 与桌面端）
+│   ├── CHANGELOG.md              # 指向根变更日志的指针文件
+│   ├── changes.md                # 更新日志引导页
+│   ├── changes.zh.md             # 中文更新日志引导页
+│   ├── contribute.md             # 贡献引导页
+│   ├── contribute.zh.md          # 中文贡献引导页
+│   ├── CONTRIBUTING.md           # 指向根贡献指南的指针文件
+│   ├── desktop.md                # Tauri 桌面端功能介绍
+│   ├── desktop.zh.md             # 中文桌面端功能介绍
+│   ├── generate.sh               # 双语 README 生成脚本
+│   ├── installation.md           # 安装与升级指南
+│   ├── installation.zh.md        # 中文安装与升级指南
+│   ├── intro.md                  # 项目简介与核心特性列表
+│   ├── intro.zh.md               # 中文简介与核心特性列表
+│   ├── known-limitations.zh.md   # 已知限制与设计取舍细说（中文单份）
+│   ├── license.md                # 许可证说明
+│   ├── license.zh.md             # 中文许可证说明
+│   ├── Release-checklist.md      # 发布流程检查清单
+│   ├── Release-notes-template.md # 双版本发布说明与附件模板
+│   ├── sidecar-events.md         # 边车 JSON 事件流契约文档
+│   ├── usage-advanced.md         # CLI 高级选项与技巧
+│   ├── usage-advanced.zh.md      # 中文高级选项与技巧
+│   ├── usage-basic.md            # CLI 基本用法说明
+│   ├── usage-basic.zh.md         # 中文基本用法说明
+│   ├── usage-library.md          # Rust 库使用指引
+│   └── usage-library.zh.md       # 中文库使用指引
 ├── Justfile                # 核心任务入口（桌面端+发布）
 ├── LICENSE                 # 上游许可证全文
 ├── README.md               # 英文自述（generate.sh 产物）
@@ -234,11 +236,13 @@ obsidian-export-desktop/
 ├── rust-toolchain.toml     # 固定 Rust 工具链版本
 ├── rustfmt.toml            # 代码格式化规则（需 nightly）
 ├── src/                    # Rust 源码（CLI 与库）
+│   ├── cli_update.rs     # 可选更新命令的 CLI 接口
 │   ├── comments.rs       # Obsidian 注释识别与改写状态机
 │   ├── context.rs        # 笔记解析上下文与嵌套追踪
 │   ├── diagrams.rs       # 图表渲染：渲染器注册表与外部工具编排
 │   ├── excalidraw.rs     # Excalidraw 检测解压与转换
 │   ├── frontmatter.rs    # frontmatter 类型与序列化
+│   ├── heading_slug.rs   # 共用 GitHub 风格锚点
 │   ├── lib.rs            # 库核心：Exporter 导出引擎
 │   ├── linkcheck.rs      # 链接完整性检查（check 后端）
 │   ├── main.rs           # CLI 二进制入口与参数解析
@@ -247,6 +251,8 @@ obsidian-export-desktop/
 │   ├── update.rs         # 更新检测与下载（双端共享）
 │   └── walker.rs         # 库文件遍历与忽略规则
 ├── tests/                  # 集成测试目录
+│   ├── cli_test/              # CLI 契约测试子模块
+│   │   └── update.rs # 更新命令的本地 HTTP 契约
 │   ├── cli_test.rs            # CLI 契约测试（供桌面端依赖）
 │   ├── diagrams_cli_test.rs   # 图表渲染 CLI 集成测试
 │   ├── excalidraw_cli_test.rs # Excalidraw CLI 集成测试

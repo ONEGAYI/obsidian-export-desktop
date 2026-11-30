@@ -4,7 +4,7 @@ members = ["cargo:."]
 # Config for 'dist'
 [dist]
 # The preferred dist version to use in CI (Cargo.toml SemVer syntax)
-cargo-dist-version = "0.28.0"
+cargo-dist-version = "0.30.0" # Windows ZIPs use Deflate starting with this version.
 # CI backends to support
 ci = "github"
 # The installers to generate for each app
@@ -39,3 +39,6 @@ allow-dirty = ["ci"]
 [dist.github-custom-runners]
 # https://github.com/axodotdev/cargo-dist/issues/1760
 global = "ubuntu-22.04"
+# macos-13, the dist 0.30.0 default, is no longer available on GitHub.
+aarch64-apple-darwin = "macos-15"
+x86_64-apple-darwin = "macos-15-intel"
