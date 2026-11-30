@@ -9,7 +9,8 @@ function components(path: string) {
   if (windowsPath) {
     prefix = prefix.replaceAll('/', '\\').replace(/^([a-z]):/iu, (_, drive: string) => drive.toUpperCase() + ':');
   }
-  const parts = path.slice(root.length).split(separators).filter(part => part !== '' && part !== '.');
+  const pieces = path.slice(root.length).split(separators);
+  const parts = pieces.filter((part, i) => part !== '' && (part !== '.' || (root === '' && i === 0)));
   return {root, prefix, parts};
 }
 
@@ -34,6 +35,7 @@ export function normalizeLexically(path: string): string {
   const {root, parts} = components(path);
   const stack: string[] = [];
   for (const part of parts) {
+    if (part === '.') continue;
     if (part === '..' && stack.length !== 0 && stack.at(-1) !== '..') stack.pop();
     else stack.push(part);
   }
