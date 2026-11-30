@@ -8,6 +8,7 @@
 # Tarpaulin (https://github.com/xd009642/tarpaulin) HTML coverage report
 tarpaulin-report.html
 .zcode/
+.scratch/
 
 # Desktop app (Tauri)
 node_modules/
