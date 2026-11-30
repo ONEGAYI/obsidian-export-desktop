@@ -541,6 +541,15 @@
         "meta"
       ]
     },
+    "cli-ts": {
+      "kind": "dir",
+      "desc": "TS 导出引擎与 CLI",
+      "tags": [
+        "sidecar"
+      ],
+      "collapsed": true,
+      "children": {}
+    },
     "cliff.toml": {
       "kind": "file",
       "desc": "git-cliff 备用变更日志配置",

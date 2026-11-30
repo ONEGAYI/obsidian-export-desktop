@@ -103,6 +103,7 @@ obsidian-export-desktop/
 │   └── .gitignore # 片段目录占位忽略文件
 ├── CHANGELOG.md            # 变更日志（towncrier 生成）
 ├── CLAUDE.md               # Claude 专属补充规则
+├── cli-ts/                 # TS 导出引擎与 CLI
 ├── cliff.toml              # git-cliff 备用变更日志配置
 ├── CONTRIBUTING.md         # 贡献指南（上游）
 ├── deny.toml               # cargo-deny 依赖审计配置

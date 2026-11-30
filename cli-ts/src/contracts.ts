@@ -1,0 +1,105 @@
+/** User-facing engine options. CLI formatting and dispatch live in the entry point. */
+export interface WalkOptions {
+  ignoreFile: string
+  hidden: boolean
+  noGit: boolean
+}
+
+export type DiagramRenderer = 'dot' | 'mermaid' | 'wavedrom' | 'tikz' | 'excalidraw'
+export type DiagramFormat = 'svg' | 'png'
+export type ToolName = 'dot' | 'mmdc' | 'wavedrom' | 'latex' | 'dvisvgm' | 'excalidraw-export'
+
+export interface ExportOptions extends WalkOptions {
+  source: string
+  destination: string
+  startAt?: string
+  frontmatter: 'always' | 'never' | 'auto'
+  skipTags: readonly string[]
+  onlyTags: readonly string[]
+  noRecursiveEmbeds: boolean
+  preserveMtime: boolean
+  missingSection: 'embed-full' | 'skip' | 'fail'
+  comments: 'keep' | 'convert' | 'strip'
+  failFast: boolean
+  hardLinebreaks: boolean
+  renderers: readonly DiagramRenderer[]
+  diagramFormat: DiagramFormat
+  diagramBins: ReadonlyMap<ToolName, string>
+}
+
+export type ExportEvent =
+  | { type: 'start'; total: number }
+  | { type: 'file-done' | 'file-skipped'; path: string }
+  | { type: 'file-failed'; path: string; message: string }
+  | { type: 'warning'; path: string | null; message: string }
+  | { type: 'diagram-render'; language: string; index: number; total: number }
+  | { type: 'end'; failed: string[] }
+
+export interface ExportRuntime {
+  emit?(event: ExportEvent): void
+  stderr?(line: string): void
+  signal?: AbortSignal
+}
+
+export interface CheckOptions extends WalkOptions {
+  source: string
+  startAt?: string
+}
+
+export type LinkCheckStatus =
+  | { type: 'ok' | 'unknown' }
+  | { type: 'missing-file' | 'out-of-bounds'; target: string }
+  | { type: 'missing-section'; target: string; section: string }
+  | { type: 'missing-block'; target: string; block: string }
+  | { type: 'file-unreadable'; message: string }
+  | { type: 'external-skipped'; url: string }
+
+export interface LinkCheckReport {
+  source: string
+  line: number
+  raw: string
+  kind: 'wiki-link' | 'wiki-embed' | 'markdown-link' | 'markdown-image' | 'unknown'
+  status: LinkCheckStatus
+}
+
+export interface CheckSummary {
+  filesChecked: number
+  reports: LinkCheckReport[]
+  totalLinks: number
+  broken: number
+  skipped: number
+}
+
+export interface NoteAnalysis {
+  wikirefs: readonly { text: string; embed: boolean; offset: number }[]
+  markdownLinks: readonly { destination: string; image: boolean; offset: number }[]
+  headings: readonly string[]
+  blocks: ReadonlySet<string>
+}
+
+export interface DiagramFence {
+  info: string
+  source: string
+}
+
+export interface DiagramOptions {
+  files: readonly string[]
+  startAt: string
+  destination: string
+  renderers: readonly DiagramRenderer[]
+  format: DiagramFormat
+  bins: ReadonlyMap<ToolName, string>
+  scanFences(sourcePath: string, text: string): readonly DiagramFence[]
+  emit?(event: ExportEvent): void
+  warn(path: string | null, message: string): void
+  signal?: AbortSignal
+}
+
+export interface DiagramSession {
+  renderFence(fence: DiagramFence, paths: { source: string; destination: string }):
+    Promise<{ url: string; alt: string } | undefined>
+  covers(path: string): boolean
+  assetPath(path: string): string | undefined
+  drawing(path: string): { kind: 'converted'; assetPath: string } | { kind: 'failed' | 'out-of-scope' } | undefined
+  close(): Promise<void>
+}

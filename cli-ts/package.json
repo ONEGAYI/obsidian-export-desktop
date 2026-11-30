@@ -1,0 +1,41 @@
+{
+  "name": "@onegayi/obsidian-export-core",
+  "version": "26.11.0",
+  "private": true,
+  "description": "Obsidian vault export and link-check engine",
+  "license": "BSD-2-Clause-Patent",
+  "type": "module",
+  "engines": {
+    "node": ">=18"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "check": "tsc --noEmit",
+    "build": "tsc",
+    "test": "node --test \"test/*.test.ts\""
+  },
+  "dependencies": {
+    "https-proxy-agent": "7.0.6",
+    "ignore": "7.0.17",
+    "mdast-util-from-markdown": "2.1.0",
+    "mdast-util-gfm": "3.1.0",
+    "mdast-util-math": "3.0.0",
+    "micromark-extension-gfm": "3.0.0",
+    "micromark-extension-math": "3.1.0",
+    "yaml": "2.9.1"
+  },
+  "devDependencies": {
+    "@types/mdast": "4.0.4",
+    "@types/node": "18.19.130",
+    "esbuild": "0.28.2",
+    "typescript": "6.0.3"
+  }
+}
