@@ -47,6 +47,7 @@ Fork 现状要点：**v26.9.0 起 tag 推送已能自动触发 release workflow*
 - [ ] **核对两版和桌面包**：两版解包后 `--version` 与标签一致，完整版有 `update`，
       精简版没有，两版都能导出和检查链接。从本次产物清单逐项选取附件；
       `target/distrib/` 可能残留历史版本，不要把整个目录上传。
+      安装脚本的下载地址应指向本 fork 的本次标签，而不是上游仓库。
       桌面包用 `just desktop-build` 本地构建，保留完整版边车。用
       `pnpm -C desktop run release -- {{Tag}} --dry-run` 核对 NSIS 和 MSI 的版本及文件名；
       草稿就绪后可去掉 `--dry-run` 上传这批已构建的文件，不必通过 `just desktop-release` 再构建一次。
