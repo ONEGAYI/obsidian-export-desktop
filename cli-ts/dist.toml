@@ -1,0 +1,9 @@
+[package]
+name = "obsidian-export"
+# Keep in sync with cli-ts/package.json via the root release version command.
+version = "26.11.0"
+description = "Export an Obsidian vault to regular Markdown."
+repository = "https://github.com/ONEGAYI/obsidian-export-desktop"
+license = "BSD-2-Clause-Patent"
+binaries = ["obsidian-export"]
+build-command = ["node", "scripts/dist-binary.mjs"]
