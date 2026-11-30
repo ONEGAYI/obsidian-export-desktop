@@ -20,6 +20,8 @@
   "scripts": {
     "check": "tsc --noEmit",
     "build": "tsc",
+    "build:cli": "node scripts/build-cli.mjs",
+    "parity": "node scripts/parity.mjs",
     "test": "node --test \"test/*.test.ts\""
   },
   "dependencies": {

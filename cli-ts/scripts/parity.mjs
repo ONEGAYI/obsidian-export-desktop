@@ -31,6 +31,14 @@ function normalizeText(text, dest) {
   return value.trimEnd()
 }
 
+function normalizeStderr(text, dest) {
+  const normalized = normalizeText(text, dest)
+  // Rayon reports failed files in completion order. Keep every path and
+  // detail, but compare the aggregate item's order as a set.
+  return normalized.replace(/^(Error: export completed with \d+ failing file\(s\):\n)((?:  [^\n]+\n)+)/m,
+    (_all, heading, errors) => heading + errors.trimEnd().split('\n').sort().join('\n') + '\n')
+}
+
 function normalizeEvents(stdout, dest, sortExport) {
   const normalized = normalizeText(stdout, dest)
   if (!normalized) return []
@@ -108,7 +116,7 @@ async function parity(name, args, mode, { dest = false } = {}) {
       diff.push({ field: 'stdout', at, rust: r.slice(at, at + 3), ts: t.slice(at, at + 3), sizes: [r.length, t.length] })
     } else diff.push({ field: 'stdout', rust: r, ts: t })
   }
-  const rErr = normalizeText(rust.stderr, out[0]), tErr = normalizeText(ts.stderr, out[1])
+  const rErr = normalizeStderr(rust.stderr, out[0]), tErr = normalizeStderr(ts.stderr, out[1])
   if (rErr !== tErr) diff.push({ field: 'stderr', rust: rErr, ts: tErr })
   if (dest) {
     const [rt, tt] = await Promise.all(out.map(path => files(path)))
@@ -129,6 +137,7 @@ try {
   await lit('version', ['--version'])
   await lit('help', ['--help'])
   await lit('check-help', ['check', '--help'])
+  await lit('update-help', ['update', '--help'])
   await lit('arguments-empty', [])
   await lit('arguments-unknown', ['--unknown'])
   await lit('arguments-invalid-enum', ['vault', 'out', '--comments=invalid'])

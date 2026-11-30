@@ -1,0 +1,6 @@
+export { exportVault } from './export/index.ts'
+export { checkVault } from './check/index.ts'
+export type {
+  CheckOptions, CheckSummary, ExportEvent, ExportOptions, ExportRuntime,
+  LinkCheckReport, LinkCheckStatus,
+} from './contracts.ts'
