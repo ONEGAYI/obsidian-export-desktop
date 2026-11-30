@@ -42,7 +42,7 @@ function tagSkipped(frontmatter: ReadonlyMap<unknown, unknown>, options: ExportO
 
 function frontmatterText(frontmatter: ReadonlyMap<unknown, unknown>): string {
   if (!frontmatter.size) return '---\n---\n\n'
-  return '---\n' + stringifyYaml(frontmatter, { indentSeq: false, aliasDuplicateObjects: false, lineWidth: 0 }) + '---\n\n'
+  return '---\n' + stringifyYaml(frontmatter, { indentSeq: false, aliasDuplicateObjects: false, lineWidth: 0, singleQuote: true }) + '---\n\n'
 }
 
 function fencedBlocks(events: readonly Event[]): { from: number; to: number; fence: DiagramFence }[] {

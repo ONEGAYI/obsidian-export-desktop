@@ -1,123 +1,26 @@
 
-import { fromMarkdown, type Extension as MdastExtension } from 'mdast-util-from-markdown'
+import { fromMarkdown } from 'mdast-util-from-markdown'
 import { gfmFromMarkdown } from 'mdast-util-gfm'
 import { mathFromMarkdown } from 'mdast-util-math'
 import { gfm } from 'micromark-extension-gfm'
 import { math } from 'micromark-extension-math'
-import type { Code, Construct, State } from 'micromark-util-types'
-import type { Blockquote, Definition, Literal, Nodes } from 'mdast'
+import type { Blockquote, Definition, Nodes } from 'mdast'
 import type { NoteAnalysis } from '../contracts.ts'
 import { displayWikiReference, parseWikiReference } from '../vault/references.ts'
 import { text, wrap, type Event, type Tag } from './events.ts'
 import { blockIds } from './ranges.ts'
 import { readFrontmatter } from './frontmatter.ts'
-
-interface Wiki extends Literal {
-  type: 'obsidianWiki'
-}
-
-declare module 'mdast' {
-  interface PhrasingContentMap {
-    obsidianWiki: Wiki
-  }
-  interface RootContentMap {
-    obsidianWiki: Wiki
-  }
-}
-declare module 'micromark-util-types' {
-  interface TokenTypeMap {
-    obsidianWiki: 'obsidianWiki'
-  }
-}
-
-// Let the Markdown parser decide which spans are inline syntax. In
-// particular, a sequence of brackets in code, math or an HTML block is
-// not an Obsidian reference just because it looks like one.
-const wikiConstruct: Construct = {
-  name: 'obsidianWiki',
-  tokenize(effects, ok, nok) {
-    let content = false
-    let backticks = 0
-    let literalRun = 0
-    function opener(code: Code): State | undefined {
-      if (code !== 91 && code !== 33) return nok(code)
-      effects.enter('obsidianWiki')
-      effects.consume(code)
-      return code === 33 ? bracket : secondBracket
-    }
-    function bracket(code: Code): State | undefined {
-      if (code !== 91) return nok(code)
-      effects.consume(code)
-      return secondBracket
-    }
-    function secondBracket(code: Code): State | undefined {
-      if (code !== 91) return nok(code)
-      effects.consume(code)
-      return body
-    }
-    function body(code: Code): State | undefined {
-      if (code === null || code === -3 || code === -4 || code === -5) return nok(code)
-      if (code === 96) {
-        literalRun += 1
-        content = true
-        effects.consume(code)
-        return body
-      }
-      if (literalRun) {
-        if (backticks === 0) backticks = literalRun
-        else if (backticks === literalRun) backticks = 0
-        literalRun = 0
-      }
-      if (code === 93 && backticks === 0) {
-        if (!content) return nok(code)
-        effects.consume(code)
-        return close
-      }
-      if (code === 92 && backticks === 0) {
-        effects.consume(code)
-        content = true
-        return escaped
-      }
-      content = true
-      effects.consume(code)
-      return body
-    }
-    function escaped(code: Code): State | undefined {
-      if (code === null || code === -3 || code === -4 || code === -5) return nok(code)
-      effects.consume(code)
-      return body
-    }
-    function close(code: Code): State | undefined {
-      if (code !== 93) return nok(code)
-      effects.consume(code)
-      effects.exit('obsidianWiki')
-      return ok
-    }
-    return opener
-  },
-}
-
-const wikiMdast: MdastExtension = {
-  enter: { obsidianWiki(token) { this.enter({ type: 'obsidianWiki', value: '' }, token) } },
-  exit: { obsidianWiki(token) { this.exit(token) } },
-}
+import { vaultAst, vaultSyntax } from './syntax.ts'
 
 const markdownOptions = {
-  extensions: [gfm(), math(), { text: { 33: wikiConstruct, 91: wikiConstruct } }],
-  mdastExtensions: [gfmFromMarkdown(), mathFromMarkdown(), wikiMdast],
+  extensions: [gfm(), math(), vaultSyntax],
+  mdastExtensions: [gfmFromMarkdown(), mathFromMarkdown(), vaultAst],
 }
 
 export interface ParsedNote {
   frontmatter: ReadonlyMap<unknown, unknown>
   events: Event[]
   markdownLinks: NoteAnalysis['markdownLinks']
-}
-
-function splitFrontmatter(raw: string, decode = true): { body: string; offset: number; frontmatter: ReadonlyMap<unknown, unknown> } {
-  const match = /^(?:\uFEFF)?---[ \t]*\r?\n([\s\S]*?)^(?:---|\.\.\.)[ \t]*(?:\r?\n|$)/m.exec(raw)
-  if (!match || match.index !== 0 || !match[1] || /^[ \t]*(?:\r?\n|$)/.test(match[1])) return { body: raw, offset: 0, frontmatter: new Map() }
-  const decoded = decode ? readFrontmatter(match[1]) : new Map()
-  return { body: raw.slice(match[0].length), offset: match[0].length, frontmatter: decoded }
 }
 
 const nodeOffset = (node: Nodes, edge: 'start' | 'end' = 'start') => node.position?.[edge].offset ?? 0
@@ -129,7 +32,7 @@ function childNodes(node: Nodes): readonly Nodes[] {
   return 'children' in node ? node.children : []
 }
 
-function emittedText(content: string): Event[] {
+function plainText(content: string): Event[] {
   let at = 0
   const events: Event[] = []
   // pulldown-cmark gives literal brackets and image openers their own Text events.
@@ -144,15 +47,62 @@ function emittedText(content: string): Event[] {
   return events
 }
 
+function emittedText(content: string, source = content): Event[] {
+  const events: Event[] = []
+  let rawAt = 0
+  let contentAt = 0
+  for (const escape of source.matchAll(/\\([#\\_*<>\x60|])/g)) {
+    // mdast merges adjacent escaped text runs, but the Rust event stream
+    // has a boundary at an escape. Preserve that boundary for cmark
+    // punctuation (e.g. a literal asterisk in A\*B).
+    const rawIndex = escape.index!
+    const before = source.slice(rawAt, rawIndex).replace(/\r\n/g, '\n')
+    const char = escape[1]
+    const predicted = contentAt + before.length
+    const at = content[predicted] === char ? predicted : content.indexOf(char, contentAt)
+    if (at < 0) continue
+    events.push(...plainText(content.slice(contentAt, at)), text(char))
+    rawAt = rawIndex + escape[0].length
+    contentAt = at + 1
+  }
+  events.push(...plainText(content.slice(contentAt)))
+  return events
+}
+
+function rawAltText(source: string): string | undefined {
+  if (!source.startsWith('![')) return undefined
+  let brackets = 1
+  for (let i = 2; i < source.length; i += 1) {
+    const char = source[i]
+    if (char === '\\') { i += 1; continue }
+    if (char === '\x60' || char === '$') {
+      let openingEnd = i
+      while (source[openingEnd] === char) openingEnd += 1
+      const delimiter = source.slice(i, openingEnd)
+      let closing = source.indexOf(delimiter, openingEnd)
+      while (closing >= 0 && (source[closing - 1] === char || source[closing + delimiter.length] === char)) {
+        closing = source.indexOf(delimiter, closing + delimiter.length)
+      }
+      if (closing >= 0) i = closing + delimiter.length - 1
+      else i = openingEnd - 1
+      continue
+    }
+    if (char === '[') brackets += 1
+    if (char === ']' && --brackets === 0) return source.slice(2, i)
+  }
+}
+
 /** Turn the Markdown tree into the small event stream consumed by both the
  * transform pass and the serializer. Keep original offsets on references
  * before rewriting aliases or normalizing whitespace. */
-function parseMarkdown(body: string, sourceOffset = 0): {
+function parseMarkdown(body: string): {
   events: Event[]
   markdownLinks: NoteAnalysis['markdownLinks']
+  rawFrontmatter: string
 } {
   const tree = fromMarkdown(body, markdownOptions)
   const definitions = new Map<string, Definition>()
+  let rawFrontmatter = ''
   const markdownLinks: { destination: string; image: boolean; offset: number }[] = []
   const sourceOf = (node: Nodes) => body.slice(nodeOffset(node), nodeOffset(node, 'end'))
   function collectDefinitions(node: Nodes) {
@@ -216,7 +166,7 @@ function parseMarkdown(body: string, sourceOffset = 0): {
       case 'delete': return wrap({ kind: 'strike' }, emitAll(node.children))
       case 'thematicBreak': return [{ type: 'rule' }]
       case 'break': return [{ type: 'hardBreak' }]
-      case 'text': return emittedText(node.value)
+      case 'text': return emittedText(node.value, raw)
       case 'inlineCode': return [{ type: 'code', value: node.value }]
       case 'inlineMath': return [{ type: raw.startsWith('$$') ? 'displayMath' : 'math', value: node.value }]
       case 'math': return wrap({ kind: 'paragraph' }, [{ type: 'displayMath', value: '\n' + node.value + '\n' }])
@@ -254,15 +204,18 @@ function parseMarkdown(body: string, sourceOffset = 0): {
       case 'footnoteReference':
         return [{ type: 'footnoteRef', value: node.label ?? node.identifier }]
       case 'definition': return []
+      case 'vaultYaml': rawFrontmatter += node.value; return []
       case 'link':
       case 'image':
       case 'linkReference':
       case 'imageReference': {
         const image = node.type === 'image' || node.type === 'imageReference'
+        // Pulldown's GFM mode does not promote bare URLs or email text.
+        if (node.type === 'link' && !raw.startsWith('<') && !raw.startsWith('[')) return emitAll(node.children)
         const definition = 'identifier' in node ? definitions.get(node.identifier) : undefined
         const url = 'url' in node ? node.url : definition?.url ?? ''
         const title = 'title' in node ? node.title ?? '' : definition?.title ?? ''
-        markdownLinks.push({ destination: url, image, offset: sourceOffset + nodeOffset(node) })
+        markdownLinks.push({ destination: url, image, offset: nodeOffset(node) })
         const tag: Tag = {
           kind: image ? 'image' : 'link',
           url,
@@ -270,31 +223,32 @@ function parseMarkdown(body: string, sourceOffset = 0): {
           linkKind: 'referenceType' in node ? (node.referenceType === 'full' ? 'reference' : node.referenceType) : (!image && raw.startsWith('<') ? 'angle' : 'inline'),
         }
         if ('label' in node) tag.id = node.label ?? node.identifier
-        const children = 'children' in node ? emitAll(node.children) : emittedText(node.alt ?? '')
+        const label = rawAltText(raw)
+        const children = 'children' in node ? emitAll(node.children) : label === undefined ? emittedText(node.alt ?? '') : parseAlias(label, false)
         return wrap(tag, children)
       }
       case 'obsidianWiki': {
         const embed = raw.startsWith('!')
-        const lead = embed ? 3 : 2
-        return [{ type: 'wiki', text: raw.slice(lead, -2), embed, offset: sourceOffset + nodeOffset(node) + lead }]
+        const lead = /^!?(?:\\?\[){2}/.exec(raw)?.[0].length ?? (embed ? 3 : 2)
+        return [{ type: 'wiki', text: raw.slice(lead, -2), embed, offset: nodeOffset(node) + lead }]
       }
       default: return emitAll(childNodes(node))
     }
   }
 
-  return { events: emit(tree), markdownLinks }
+  const events = emit(tree)
+  return { events, markdownLinks, rawFrontmatter }
 }
 
 export function parseNote(raw: string): ParsedNote {
-  const { body, offset, frontmatter } = splitFrontmatter(raw)
-  return { frontmatter, ...parseMarkdown(body, offset) }
+  const { rawFrontmatter, events, markdownLinks } = parseMarkdown(raw)
+  const frontmatter = rawFrontmatter ? readFrontmatter(rawFrontmatter) : new Map()
+  return { frontmatter, events, markdownLinks }
 }
 
-/** Diagram preflight needs the body grammar, not frontmatter validation.
- * Notes whose YAML is invalid still report their own parse failures later. */
+/** Diagram preflight needs the body grammar, not frontmatter validation. */
 export function parseNoteEvents(raw: string): Event[] {
-  const { body, offset } = splitFrontmatter(raw, false)
-  return parseMarkdown(body, offset).events
+  return parseMarkdown(raw).events
 }
 
 const displayFromWiki = (raw: string) => displayWikiReference(parseWikiReference(raw))
@@ -330,10 +284,11 @@ export function aggregateInlineText(raw: string): string {
 }
 
 /** Inline alias context: no block markers or trailing ATX # are consumed. */
-export function parseAlias(alias: string): Event[] {
+export function parseAlias(alias: string, wikilink = true): Event[] {
   const left = '\u2063'
   const right = '\u2064'
-  return parseMarkdown(left + alias.replace(/\\\|/g, '|') + right).events.flatMap(event => {
+  const raw = wikilink ? alias.replace(/\\\|/g, '|') : alias
+  return parseMarkdown(left + raw + right).events.flatMap(event => {
     if ((event.type === 'start' || event.type === 'end') && event.tag.kind === 'paragraph') return []
     if (event.type !== 'text') return event
     const value = event.value.replace(/^\u2063|\u2064$/g, '')
