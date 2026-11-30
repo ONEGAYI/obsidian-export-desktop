@@ -1,10 +1,10 @@
 
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, relative } from 'node:path'
-import { test } from 'node:test'
+import { test, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import type { ExportEvent, ExportOptions } from '../src/contracts.ts'
 import { exportVault } from '../src/export/index.ts'
@@ -76,24 +76,48 @@ test('missing input does not emit start or create output; recursive export close
   assert.deepEqual(readdirSync(destination), [])
 })
 
-test('export output trees and unordered progress match the Rust v26.11.0 executable', { skip: !oraclePath }, async t => {
+
+
+test('frontmatter parse errors report the rejected token and collection context', async t => {
+  const sandbox = mkdtempSync(join(tmpdir(), 'obsidian-export-ts-yaml-'))
+  t.after(() => rmSync(sandbox, { recursive: true, force: true }))
+  const source = join(sandbox, 'source')
+  const destination = join(sandbox, 'out')
+  mkdirSync(source)
+  mkdirSync(destination)
+  const sequence = join(source, 'array.md')
+  const map = join(source, 'map.md')
+  writeFileSync(sequence, '---\ntags: [unclosed\n---\n\nA note.\n')
+  writeFileSync(map, '---\nroot:\n  x: {value: 1\n---\n\nAnother note.\n')
+  const events: ExportEvent[] = []
+  await assert.rejects(exportVault(defaults(source, destination, { hidden: true }), {
+    emit: event => events.push(event),
+  }), error => {
+    assert.ok(error instanceof Error)
+    assert.match(error.message, /FrontMatterDecodeError \{ path:/)
+    assert.ok(error.message.includes('problem: "did not find expected \',\' or \']\'"'))
+    assert.ok(error.message.includes('context: "while parsing a flow sequence", context_mark: Mark { line: 1, column: 7 }'))
+    assert.ok(error.message.includes('context: "while parsing a flow mapping", context_mark: Mark { line: 2, column: 6 }'))
+    return true
+  })
+  const failures = events.filter(event => event.type === 'file-failed')
+  assert.deepEqual(failures.map(event => event.path).sort(), [sequence, map].sort())
+  assert.ok(failures.every(event => event.message.includes('Failed to decode YAML frontmatter')))
+  assert.ok(failures.find(event => event.path === sequence)?.message.endsWith(
+    "did not find expected ',' or ']' at line 2 column 1, while parsing a flow sequence at line 1 column 7"))
+  assert.ok(failures.find(event => event.path === map)?.message.endsWith(
+    "did not find expected ',' or '}' at line 3 column 1, while parsing a flow mapping at line 2 column 6"))
+  assert.deepEqual(readdirSync(destination), [])
+})
+
+type OracleCase = { name: string; inputName?: string; opts?: Partial<ExportOptions>; args?: string[] }
+
+async function compareToRust(t: TestContext, cases: readonly OracleCase[]) {
   assert.ok(oraclePath)
   const sandbox = mkdtempSync(join(tmpdir(), 'obsidian-export-ts-diff-'))
   t.after(() => rmSync(sandbox, { recursive: true, force: true }))
-  const cases: { name: string; inputName?: string; opts?: Partial<ExportOptions>; args?: string[] }[] = [
-    { name: 'main-samples' }, { name: 'comments', opts: { comments: 'convert' }, args: ['--comments', 'convert'] },
-    { name: 'comments-strip', inputName: 'comments', opts: { comments: 'strip' }, args: ['--comments', 'strip'] },
-    { name: 'same-filename-different-directories' }, { name: 'non-ascii' },
-    { name: 'block-refs' }, { name: 'block-ref-edge' }, { name: 'same-file-refs' },
-    { name: 'infinite-recursion', opts: { noRecursiveEmbeds: true }, args: ['--no-recursive-embeds'] },
-    { name: 'frontmatter-always', inputName: 'main-samples', opts: { frontmatter: 'always' }, args: ['--frontmatter', 'always'] },
-    { name: 'frontmatter-never', inputName: 'main-samples', opts: { frontmatter: 'never' }, args: ['--frontmatter', 'never'] },
-  ]
-  let executed = 0
   for (const entry of cases) {
     const source = input(entry.inputName ?? entry.name)
-    // Some focused CLI cases are scratch-vault tests, not tracked fixture directories.
-    if (!statSync(source, { throwIfNoEntry: false })?.isDirectory()) continue
     await t.test(entry.name, async () => {
       const rustOutput = join(sandbox, entry.name, 'rust')
       const tsOutput = join(sandbox, entry.name, 'ts')
@@ -106,11 +130,40 @@ test('export output trees and unordered progress match the Rust v26.11.0 executa
       const rustFiles = fileTree(rustOutput)
       const tsFiles = fileTree(tsOutput)
       assert.deepEqual(Object.keys(tsFiles).sort(), Object.keys(rustFiles).sort())
-      for (const [file, bytes] of Object.entries(rustFiles)) assert.equal(tsFiles[file].toString('hex'), bytes.toString('hex'), file)
+      for (const [file, bytes] of Object.entries(rustFiles)) {
+        if (!tsFiles[file].equals(bytes)) {
+          if (file.endsWith('.md')) assert.equal(tsFiles[file].toString('utf8'), bytes.toString('utf8'), file)
+          else assert.fail(file + ': payload differs from Rust output')
+        }
+      }
       const rustEvents = rust.stdout.trim().split(/\r?\n/).slice(1).map(line => JSON.parse(line) as ExportEvent)
       assert.deepEqual(canonicalEvents(events), canonicalEvents(rustEvents))
     })
-    executed += 1
   }
-  assert.ok(executed >= 8)
+}
+
+test('export output trees and unordered progress match the Rust v26.11.0 executable', { skip: !oraclePath }, async t => {
+  await compareToRust(t, [
+    { name: 'main-samples' }, { name: 'comments', opts: { comments: 'convert' }, args: ['--comments', 'convert'] },
+    { name: 'comments-strip', inputName: 'comments', opts: { comments: 'strip' }, args: ['--comments', 'strip'] },
+    { name: 'same-filename-different-directories' }, { name: 'non-ascii' }, { name: 'block-refs' },
+    { name: 'infinite-recursion', opts: { noRecursiveEmbeds: true }, args: ['--no-recursive-embeds'] },
+    { name: 'frontmatter-always', inputName: 'main-samples', opts: { frontmatter: 'always' }, args: ['--frontmatter', 'always'] },
+    { name: 'frontmatter-never', inputName: 'main-samples', opts: { frontmatter: 'never' }, args: ['--frontmatter', 'never'] },
+  ])
+})
+
+test('Rust extra-vault oracle: nested headings, aliases, relatives, tags and line breaks', { skip: !oraclePath }, async t => {
+  const startAt = join(input('start-at'), 'subdir')
+  await compareToRust(t, [
+    ...[
+      'block-refs-edge', 'block-refs-self-loop', 'chinese-anchor', 'embed-order',
+      'escaped-pipe-refs', 'formatting-refs', 'heading-wikilink', 'image-size',
+      'numbered-section', 'relative-references', 'section-variants', 'missing-sections',
+    ].map(name => ({ name })),
+    { name: 'embed-full', inputName: 'missing-sections', opts: { missingSection: 'embed-full' }, args: ['--missing-section', 'embed-full'] },
+    { name: 'tag-selection', inputName: 'filter-by-tags', opts: { onlyTags: ['export'] }, args: ['--only-tags', 'export'] },
+    { name: 'start-at-dir', inputName: 'start-at', opts: { startAt }, args: ['--start-at', startAt] },
+    { name: 'soft-breaks', inputName: 'postprocessors', opts: { hardLinebreaks: true }, args: ['--hard-linebreaks'] },
+  ])
 })

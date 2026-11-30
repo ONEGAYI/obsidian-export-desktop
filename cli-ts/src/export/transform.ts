@@ -5,6 +5,7 @@ import type { DiagramSession, ExportOptions } from '../contracts.ts'
 import { displayWikiReference, formatAnchor, parseWikiReference, resolveWikiFile } from '../vault/index.ts'
 import type { buildVaultIndex } from '../vault/index.ts'
 import { text, wrap, type Event } from './events.ts'
+import { FrontmatterDecodeError } from './frontmatter.ts'
 import { aggregateInlineText, inlineText, parseAlias, parseNote, type ParsedNote } from './note-analysis.ts'
 import { selectBlock, selectSection } from './ranges.ts'
 
@@ -49,7 +50,7 @@ export async function loadNote(source: string, signal?: AbortSignal): Promise<Pa
   try {
     return parseNote(content)
   } catch (error) {
-    throw new Error("Failed to decode YAML frontmatter in '" + source + "': " + errorMessage(error), { cause: error })
+    throw new FrontmatterDecodeError(source, error)
   }
 }
 
