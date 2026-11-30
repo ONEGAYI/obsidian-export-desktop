@@ -1,7 +1,7 @@
 
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, relative, sep } from 'node:path'
 import { test, type TestContext } from 'node:test'
@@ -154,6 +154,28 @@ test('start-at single file uses its final normal component for output and relati
     assert.equal(rust.status, 0, rust.stderr)
     assert.deepEqual(rust.events.slice(1), events)
     assert.deepEqual(fileTree(destination), fileTree(join(expected('start-at'), 'single-file')))
+  }
+})
+
+test('preserve-mtime carries submillisecond timestamps to notes and copied assets', async t => {
+  const sandbox = mkdtempSync(join(tmpdir(), 'obsidian-export-ts-mtime-'))
+  t.after(() => rmSync(sandbox, { recursive: true, force: true }))
+  const source = join(sandbox, 'source')
+  const destination = join(sandbox, 'out')
+  mkdirSync(source)
+  mkdirSync(destination)
+  const files = ['note.md', 'asset.bin']
+  writeFileSync(join(source, files[0]), 'A note.\n')
+  writeFileSync(join(source, files[1]), Buffer.from([0, 137, 42]))
+  for (const file of files) utimesSync(join(source, file), '1600000000', '1700000000.123456789')
+
+  await exportVault(defaults(source, destination, { preserveMtime: true, hidden: true }))
+  for (const file of files) {
+    const expected = statSync(join(source, file), { bigint: true }).mtimeNs
+    assert.notEqual(expected % 1_000_000n, 0n, 'test setup should retain a submillisecond mtime')
+    const actual = statSync(join(destination, file), { bigint: true }).mtimeNs
+    const error = actual - expected
+    assert.ok(error >= -1_000n && error <= 1_000n, file + ': mtime changed by ' + error + ' ns')
   }
 })
 
