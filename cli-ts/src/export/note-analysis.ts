@@ -8,6 +8,7 @@ import type { Code, Construct, State } from 'micromark-util-types'
 import type { Blockquote, Definition, Literal, Nodes } from 'mdast'
 import { parse as parseYaml } from 'yaml'
 import type { NoteAnalysis } from '../contracts.ts'
+import { displayWikiReference, parseWikiReference } from '../vault/references.ts'
 import { text, wrap, type Event, type Tag } from './events.ts'
 import { blockIds } from './ranges.ts'
 
@@ -112,10 +113,10 @@ export interface ParsedNote {
   markdownLinks: NoteAnalysis['markdownLinks']
 }
 
-function splitFrontmatter(raw: string): { body: string; offset: number; frontmatter: ReadonlyMap<unknown, unknown> } {
+function splitFrontmatter(raw: string, decode = true): { body: string; offset: number; frontmatter: ReadonlyMap<unknown, unknown> } {
   const match = /^(?:\uFEFF)?---[ \t]*\r?\n([\s\S]*?)^(?:---|\.\.\.)[ \t]*(?:\r?\n|$)/m.exec(raw)
-  if (!match || match.index !== 0) return { body: raw, offset: 0, frontmatter: new Map() }
-  const decoded: unknown = match[1] ? parseYaml(match[1], { mapAsMap: true }) : new Map()
+  if (!match || match.index !== 0 || !match[1] || /^[ \t]*(?:\r?\n|$)/.test(match[1])) return { body: raw, offset: 0, frontmatter: new Map() }
+  const decoded: unknown = decode ? parseYaml(match[1], { mapAsMap: true }) : new Map()
   if (!(decoded instanceof Map)) throw new Error('invalid type: expected a YAML mapping')
   return { body: raw.slice(match[0].length), offset: match[0].length, frontmatter: decoded }
 }
@@ -290,16 +291,14 @@ export function parseNote(raw: string): ParsedNote {
   return { frontmatter, ...parseMarkdown(body, offset) }
 }
 
-function displayFromWiki(raw: string): string {
-  const label = /(?:\\\||\|)([\s\S]+)$/.exec(raw)?.[1]
-  if (label) return label
-  const clean = raw.trim()
-  const hash = clean.indexOf('#')
-  const base = (hash >= 0 ? clean.slice(0, hash) : clean).replace(/\|$/, '').trim()
-  const section = hash >= 0 ? clean.slice(hash + 1).trim().replace(/\|$/, '') : ''
-  const display = base.split(/[/\\]/).at(-1)?.replace(/\.md$/, '') ?? ''
-  return display && section ? display + ' > ' + section : (display || section || raw)
+/** Diagram preflight needs the body grammar, not frontmatter validation.
+ * Notes whose YAML is invalid still report their own parse failures later. */
+export function parseNoteEvents(raw: string): Event[] {
+  const { body, offset } = splitFrontmatter(raw, false)
+  return parseMarkdown(body, offset).events
 }
+
+const displayFromWiki = (raw: string) => displayWikiReference(parseWikiReference(raw))
 
 export function inlineText(events: readonly Event[], wikiDisplay = displayFromWiki): string {
   let content = ''

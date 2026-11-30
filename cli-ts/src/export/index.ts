@@ -1,0 +1,233 @@
+
+import { copyFile, mkdir, stat, utimes, writeFile } from 'node:fs/promises'
+import type { Stats } from 'node:fs'
+import { cpus } from 'node:os'
+import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path'
+import { stringify as stringifyYaml } from 'yaml'
+import type { DiagramFence, DiagramSession, ExportOptions, ExportRuntime } from '../contracts.ts'
+import { prepareDiagrams } from '../diagrams/index.ts'
+import { buildVaultIndex, walkVault } from '../vault/index.ts'
+import { rewriteComments } from './comments.ts'
+import { text, wrap, type Event } from './events.ts'
+import { parseNoteEvents } from './note-analysis.ts'
+import { renderMarkdown } from './serializer.ts'
+import { createTransformer, errorMessage, loadNote, markdownFile, RecursionLimitError, SectionNotFoundError } from './transform.ts'
+
+function under(root: string, path: string): boolean {
+  const child = relative(root, path)
+  return child !== '..' && !child.startsWith('..' + sep) && !isAbsolute(child)
+}
+
+async function pathStat(path: string): Promise<Stats | undefined> {
+  try {
+    return await stat(path)
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code
+    if (code === 'ENOENT' || code === 'ENOTDIR') return undefined
+    throw error
+  }
+}
+
+const missingPath = (path: string) => new Error('No such file or directory: ' + path)
+
+function tagSkipped(frontmatter: ReadonlyMap<unknown, unknown>, options: ExportOptions): boolean {
+  const property = frontmatter.get('tags')
+  if (frontmatter.has('tags') && typeof property !== 'string' && !Array.isArray(property)) return false
+  const tags: unknown[] = typeof property === 'string' ? property.split(',').map(tag => tag.trim()).filter(Boolean)
+    : Array.isArray(property) ? property : []
+  return options.skipTags.some(tag => tags.includes(tag)) ||
+    (options.onlyTags.length > 0 && !options.onlyTags.some(tag => tags.includes(tag)))
+}
+
+function frontmatterText(frontmatter: ReadonlyMap<unknown, unknown>): string {
+  if (!frontmatter.size) return '---\n---\n\n'
+  return '---\n' + stringifyYaml(frontmatter, { indentSeq: false, aliasDuplicateObjects: false, lineWidth: 0 }) + '---\n\n'
+}
+
+function fencedBlocks(events: readonly Event[]): { from: number; to: number; fence: DiagramFence }[] {
+  const blocks: { from: number; to: number; fence: DiagramFence }[] = []
+  let opening: { from: number; info: string } | undefined
+  let content = ''
+  for (const [at, event] of events.entries()) {
+    if (event.type === 'start' && event.tag.kind === 'codeBlock' && event.tag.info !== undefined) {
+      opening = { from: at, info: event.tag.info }
+      content = ''
+    } else if (opening && event.type === 'text') content += event.value
+    else if (opening && event.type === 'end' && event.tag.kind === 'codeBlock') {
+      blocks.push({ from: opening.from, to: at, fence: { info: opening.info, source: content } })
+      opening = undefined
+    }
+  }
+  return blocks
+}
+
+async function replaceDiagrams(events: readonly Event[], session: DiagramSession, source: string, destination: string): Promise<Event[]> {
+  const result: Event[] = []
+  let cursor = 0
+  for (const { from, to, fence } of fencedBlocks(events)) {
+    const asset = await session.renderFence(fence, { source, destination })
+    if (!asset) continue
+    for (const event of events.slice(cursor, from)) result.push(event)
+    result.push(...wrap({ kind: 'image', url: asset.url }, [text(asset.alt)]), { type: 'softBreak' })
+    cursor = to + 1
+  }
+  for (const event of events.slice(cursor)) result.push(event)
+  return result
+}
+
+async function writeAsset(input: string, output: string, content: string | undefined, signal?: AbortSignal) {
+  signal?.throwIfAborted()
+  // Match Rust's create/copy semantics: create the output parent only
+  // when the original write fails because a parent is missing.
+  function write() {
+    return content === undefined ? copyFile(input, output) : writeFile(output, content, { signal })
+  }
+  try {
+    try {
+      await write()
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+      await mkdir(dirname(output), { recursive: true })
+      await write()
+    }
+  } catch (error) {
+    throw new Error("failed to write to '" + output + "': " + errorMessage(error), { cause: error })
+  }
+}
+
+class FileExportError extends Error {
+  readonly path: string
+  readonly reason: unknown
+  constructor(path: string, reason: unknown) {
+    super("Failed to export '" + path + "': " + errorMessage(reason), { cause: reason })
+    this.path = path
+    this.reason = reason
+  }
+}
+
+function finishError(error: FileExportError) {
+  if (!(error.reason instanceof RecursionLimitError)) return error
+  const tree = error.reason.paths.map((path, index) => '  ' + '  '.repeat(index) + '-> ' + path).join('\n')
+  return new Error("'" + error.path + "' exceeds the maximum nesting limit of embeds\n\nFile tree:\n"
+    + tree + '\n\nHint: Ensure notes are non-recursive, or specify --no-recursive-embeds to break cycles', { cause: error })
+}
+
+function debugError(error: FileExportError): string {
+  const cause = error.reason
+  let detail = errorMessage(cause)
+  if (cause instanceof RecursionLimitError) detail = 'RecursionLimitExceeded { file_tree: ['
+    + cause.paths.map(path => JSON.stringify(path)).join(', ') + '] }'
+  else if (cause instanceof SectionNotFoundError) detail = 'SectionNotFound { section: ' + JSON.stringify(cause.section)
+    + ', path: ' + JSON.stringify(cause.path) + ' }'
+  return 'FileExportError { path: ' + JSON.stringify(error.path) + ', source: ' + detail + ' }'
+}
+
+function aggregateError(errors: readonly FileExportError[]): Error {
+  return new Error('export completed with ' + errors.length + ' failing file(s):\n'
+    + errors.map(error => '  ' + error.path + ': ' + debugError(error)).join('\n')
+    + '\n\nHint: the first error per file is usually the root cause; re-run with --fail-fast to abort on the first failure')
+}
+
+export async function exportVault(options: ExportOptions, runtime: ExportRuntime = {}): Promise<void> {
+  const signal = runtime.signal
+  const emit = (event: Parameters<NonNullable<ExportRuntime['emit']>>[0]) => runtime.emit?.(event)
+  function warn(path: string | null, message: string) {
+    if (runtime.emit) emit({ type: 'warning', path, message })
+    else runtime.stderr?.('Warning: ' + message)
+  }
+
+  signal?.throwIfAborted()
+  const root = options.source
+  const rootMetadata = await pathStat(root)
+  if (!rootMetadata) throw missingPath(root)
+  const startAt = options.startAt ?? root
+  const startMetadata = startAt === root ? rootMetadata : await pathStat(startAt)
+  if (!startMetadata) throw missingPath(startAt)
+  if (!under(root, startAt)) throw new Error("start-at path '" + startAt + "' is not under the export root '" + root + "'")
+
+  const files = await walkVault(root, options)
+  const index = buildVaultIndex(files)
+  const one = rootMetadata.isFile() || startMetadata.isFile()
+  const destinationMetadata = await pathStat(options.destination)
+  if (one && !destinationMetadata?.isDirectory()) {
+    const parent = dirname(options.destination)
+    if (!(await pathStat(parent))) throw missingPath(parent)
+  } else if (!one && !destinationMetadata) throw missingPath(options.destination)
+
+  const diagrams = options.renderers.length ? await prepareDiagrams({
+    files, startAt, destination: options.destination, renderers: options.renderers, format: options.diagramFormat,
+    bins: options.diagramBins, emit, warn, signal,
+    scanFences(_path, raw) {
+      const events = parseNoteEvents(raw)
+      const visible = options.comments === 'keep' ? events : rewriteComments(events, 'strip')
+      return fencedBlocks(visible).map(block => block.fence)
+    },
+  }) : undefined
+
+  try {
+    const worker = createTransformer(options, index, warn, signal, diagrams)
+    const sources = one ? [startAt] : files.filter(file => under(startAt, file))
+    const failures: FileExportError[] = []
+    emit({ type: 'start', total: sources.length })
+
+    async function run(source: string): Promise<boolean> {
+      if (diagrams?.covers(source)) return false
+      const destination = one ? (destinationMetadata?.isDirectory()
+        ? join(options.destination, basename(source)) : options.destination) : join(options.destination, relative(startAt, source))
+      let markdown: string | undefined
+      if (markdownFile(source)) {
+        const note = await loadNote(source, signal)
+        let events = await worker.expand(note.events, [source])
+        if (options.hardLinebreaks) events = events.map(event => event.type === 'softBreak' ? { type: 'hardBreak' } : event)
+        let visible = rewriteComments(events, options.comments)
+        if (tagSkipped(note.frontmatter, options)) return false
+        if (diagrams) visible = await replaceDiagrams(visible, diagrams, source, destination)
+        const header = options.frontmatter === 'always' || options.frontmatter === 'auto' && note.frontmatter.size > 0
+        markdown = (header ? frontmatterText(note.frontmatter) : '') + renderMarkdown(visible)
+      }
+      await writeAsset(source, destination, markdown, signal)
+      if (options.preserveMtime) {
+        let time: Stats
+        try {
+          time = await stat(source)
+        } catch (error) {
+          throw new Error("Failed to read the mtime of '" + source + "': " + errorMessage(error), { cause: error })
+        }
+        try {
+          const { atime } = await stat(destination)
+          await utimes(destination, atime, time.mtime)
+        } catch (error) {
+          throw new Error("Failed to set the mtime of '" + destination + "': " + errorMessage(error), { cause: error })
+        }
+      }
+      return true
+    }
+
+    // Bound open files without promising an event order. Merge completions
+    // only after current workers settle so every run that started has an end.
+    let next = 0
+    let cancelled = false
+    async function consume() {
+      while (next < sources.length && (!options.failFast || failures.length === 0)) {
+        if (signal?.aborted) { cancelled = true; break }
+        const source = sources[next++]
+        try {
+          const written = await run(source)
+          emit({ type: written ? 'file-done' : 'file-skipped', path: source })
+        } catch (error) {
+          if (signal?.aborted) { cancelled = true; break }
+          const failure = new FileExportError(source, error)
+          failures.push(failure)
+          emit({ type: 'file-failed', path: source, message: failure.message })
+        }
+      }
+    }
+    const concurrency = Math.min(sources.length, Math.max(1, Math.min(16, cpus().length)))
+    await Promise.all(Array.from({ length: concurrency }, consume))
+    emit({ type: 'end', failed: failures.map(error => error.path) })
+    if (cancelled) signal?.throwIfAborted()
+    if (failures.length) throw (one || options.failFast ? finishError(failures[0]) : aggregateError(failures))
+  } finally {
+    await diagrams?.close()
+  }
+}
