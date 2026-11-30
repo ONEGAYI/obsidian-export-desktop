@@ -218,7 +218,7 @@
               "kind": "file",
               "desc": "CI 测试工作流",
               "detail": [
-                "on push，6 个 job：populate-rust-cache（预热）、rust-jobs（nightly fmt --check / cargo test / clippy -D warnings 矩阵）、deny（cargo-deny，advisories 容错）、pre-commit（SKIP 重复钩子）、test-windows（关 autocrlf 后 cargo test）、coverage（cargo-tarpaulin HTML 报告）。fork 上 push/tag 事件从不触发（AGENTS.md 发布登记）。"
+                "push 触发的检查：Rust 缓存预热、格式/测试/clippy、依赖审计、pre-commit、tarpaulin 及桌面构建与测试。Windows 除默认测试外，以 --no-default-features 验证精简 CLI 的契约。"
               ],
               "rel": [
                 ".github/actions/setup-ci/action.yaml",
@@ -247,7 +247,7 @@
               "kind": "file",
               "desc": "cargo-dist 自动发布工作流",
               "detail": [
-                "由 dist 生成后手工修补：tag 触发改为 v*.*.* 并补 workflow_dispatch（原 glob 无 + 量词匹配不到 v26.8.x；fork 上从不自动触发，须手动 dispatch --ref tag，且 tag 须指向含最新 workflow 的提交）。job 链：plan → build-local-artifacts（平台矩阵）→ build-global-artifacts → host（gh release 创建）→ custom-publish-crate → announce；权限 contents:write。"
+                "由 dist 生成后手工修补：tag 匹配 v*.*.*，并保留 workflow_dispatch 补跑入口；安装版本与 dist-workspace.toml 同步。job 链：plan → build-local-artifacts（平台矩阵）→ build-global-artifacts → host（gh release 创建）→ custom-publish-crate → announce；权限 contents:write。"
               ],
               "rel": [
                 ".github/workflows/publish-crate.yml",
@@ -475,7 +475,7 @@
       "kind": "file",
       "desc": "主 crate 清单（lib+bin）",
       "detail": [
-        "package obsidian-export，rust-version 1.87，edition 2018，BSD-2-Clause-Patent。lib 目标 obsidian_export（src/lib.rs），bin 目标 obsidian-export（src/main.rs，doc=false）。依赖 pulldown-cmark 系/rayon/ignore/gumdrop/eyre/snafu/serde_yaml（实为 yaml_serde 包 rename）等；[profile.dist] 供 cargo-dist；大量 pedantic/nursery/restriction lint 配置。desktop/ 为独立 workspace，不在本清单内。"
+        "根 crate obsidian-export（Rust MSRV 1.87、edition 2018、resolver 2），含库与 CLI。默认 update feature 启用 ureq；--no-default-features 构建无更新网络栈的精简版。正则保留 std、perf、unicode-gencat；[profile.dist] 的 ThinLTO 与大小优化供独立 CLI 和桌面边车共用。桌面端另有独立 workspace。"
       ],
       "rel": [
         "dist-workspace.toml",
@@ -766,7 +766,7 @@
               "kind": "file",
               "desc": "构建 CLI 并同步为 Tauri 边车",
               "detail": [
-                "纯 Node 跨终端脚本：rustc -vV 读取 host triple，仓库根 cargo build --release --bin obsidian-export，把 target/release 产物复制到 desktop/src-tauri/binaries/obsidian-export-<triple>[.exe]；由 pnpm sync-sidecar 调用。"
+                "纯 Node 跨终端脚本：rustc -vV 读取 host triple，仓库根 cargo build --profile dist --bin obsidian-export，把 target/dist 产物复制到 desktop/src-tauri/binaries/obsidian-export-<triple>[.exe]；由 pnpm sync-sidecar 调用。"
               ],
               "rel": [
                 "desktop/src-tauri/binaries",
@@ -1729,7 +1729,7 @@
       "kind": "file",
       "desc": "cargo-dist 发布工作区配置",
       "detail": [
-        "members 仅 [cargo:.]（桌面端不在 dist 范围）。[dist]：cargo-dist-version 0.28.0，CI 后端 github，installers shell/powershell，目标 linux/mac/windows 三平台，publish-jobs [./publish-crate]，install-path CARGO_HOME，无 updater；因 release.yml 的 tag 触发模式被手工修正过而设 allow-dirty = [ci] 放行漂移检查。"
+        "members 仅 [cargo:.]（桌面端不在 dist 范围）。cargo-dist 0.30.0 以 Deflate 压缩 Windows ZIP；GitHub CI 构建 Linux x64、macOS ARM64/x64、Windows x64 四个目标，macOS 显式指定 runner。installers shell/powershell，install-path CARGO_HOME，publish-jobs [./publish-crate]，无 updater；allow-dirty = [ci] 保留 release.yml 的手工 tag 触发规则。"
       ],
       "rel": [
         ".github/workflows/release.yml",
@@ -1881,7 +1881,7 @@
           "kind": "file",
           "desc": "中文构建指南（CLI 与桌面端）",
           "detail": [
-            "本 fork 新增中文文档：环境要求（Rust 1.98 / pnpm / just 1.53.x）、cargo 命令、just desktop-dev/test/build 与边车同步机制、just clean 清理范围、图标替换、Windows 坑、维护者发布流程；不进 README 生成列表。"
+            "中文构建说明：环境要求、默认完整版与无更新精简版的 Cargo 命令、Tauri 边车同步和开发/测试/打包、清理范围、图标和 Windows 注意事项；不进 README 生成列表。"
           ],
           "rel": [
             "docs/desktop.md",
@@ -2104,7 +2104,23 @@
           "kind": "file",
           "desc": "发布流程检查清单",
           "detail": [
-            "上游维护者文档：三项 checklist——运行 just make-new-release、推送 release commit/tag、等待 CI 变绿；不进 README 生成列表。"
+            "维护者操作清单：CalVer 与 towncrier、标签与唯一发布入口、CLI 双版本源码构建、Windows 桌面包、草稿逐项核对与按平台配对上架；不进 README 生成列表。"
+          ],
+          "rel": [
+            "docs/Release-notes-template.md"
+          ],
+          "tags": [
+            "docs"
+          ]
+        },
+        "Release-notes-template.md": {
+          "kind": "file",
+          "desc": "双版本发布说明与附件模板",
+          "detail": [
+            "约定同一标签下完整版和精简版 CLI 的配对、命名和校验；可复制正文包含完整版本 CHANGELOG 占位及逐项解释平台包、桌面安装包、安装脚本、源码包与校验文件的「下载与附件」章节。"
+          ],
+          "rel": [
+            "docs/Release-checklist.md"
           ],
           "tags": [
             "docs"
@@ -2302,6 +2318,22 @@
         "rust"
       ],
       "children": {
+        "cli_update.rs": {
+          "kind": "file",
+          "desc": "可选更新命令的 CLI 接口",
+          "detail": [
+            "由 update feature 编译；解析 update 参数并调用库的更新检查、代理回退和下载，保持文本和 JSON Lines 事件、错误及退出码契约。"
+          ],
+          "rel": [
+            "src/main.rs",
+            "src/update.rs",
+            "tests/cli_test/update.rs"
+          ],
+          "tags": [
+            "rust",
+            "sidecar"
+          ]
+        },
         "comments.rs": {
           "kind": "file",
           "desc": "Obsidian 注释识别与改写状态机",
@@ -2373,11 +2405,25 @@
             "rust"
           ]
         },
+        "heading_slug.rs": {
+          "kind": "file",
+          "desc": "共用 GitHub 风格锚点",
+          "detail": [
+            "供导出和链接检查共用的无状态标题锚点生成；全字符串转小写后仅用 Unicode General Category 正则分类，保持原标点、下划线和字母相关语义。重复锚点后缀由 linkcheck 按文档顺序生成。"
+          ],
+          "rel": [
+            "src/lib.rs",
+            "src/linkcheck.rs"
+          ],
+          "tags": [
+            "rust"
+          ]
+        },
         "lib.rs": {
           "kind": "file",
           "desc": "库核心：Exporter 导出引擎",
           "detail": [
-            "库入口（crate obsidian_export，约 2800 行）：mod context/frontmatter/linkcheck/references/walker 与 pub mod postprocessors，并 re-export pulldown_cmark 与 serde_yaml（yaml_serde 包改名）。核心类型：Exporter（run() 并行导出、start_at/frontmatter_strategy/walk_options/preserve_mtime/missing_section_strategy/fail_fast/on_event/add_postprocessor）、ExportError、ExportEvent（Start/FileDone/FileSkipped/FileFailed/Warning/End）、PostprocessorResult、MissingSectionStrategy、VaultIndex（后缀索引 O(1) wikilink 解析）、RawNoteRef。内部：parse_raw_note_with_refs（wikilink 规范成五事件并记录源偏移）、expand_references、embed_file/embed_same_file、make_link_to_file、reduce_to_section/reduce_to_block（章节/块引用切片）、format_anchor（GitHub 风格锚点）。文件后半为单元测试。"
+            "库入口：Exporter 管理 vault 索引、并行导出、递归嵌入和导出事件；共享 heading_slug 的 GitHub 风格锚点、揭示 linkcheck 的检查报告；保持 pulldown_cmark / serde_yaml（yaml_serde 改名）的重导出，update 相关 API 由默认 update feature 提供。内部保留 wikilink 五事件拆解、路径解析与章节/块切片；后半为单元测试。"
           ],
           "rel": [
             "src/linkcheck.rs",
@@ -2393,7 +2439,7 @@
           "kind": "file",
           "desc": "链接完整性检查（check 后端）",
           "detail": [
-            "实现不写文件只验链接：LinkKind（WikiLink/WikiEmbed/MarkdownLink/MarkdownImage）、LinkCheckStatus（Ok/MissingFile/OutOfBounds/MissingSection/MissingBlock/FileUnreadable/ExternalSkipped）、LinkCheckReport、CheckSummary；Exporter::check() rayon 并行逐文件检查，含 LineIndex（字节偏移转行号）与 TargetCache（标题锚点缓存）。规则：逃逸检查根的链接即使磁盘存在也判 broken，外部 URL 跳过；wikilink 锚点按 Obsidian 原文语义，标准 md 链接锚点按 slug 语义。尾部 11 个单元测试。"
+            "只读检查 wikilink、嵌入及 Markdown 链接/图片；并行逐文件检查，LineIndex 转换行号，TargetCache 缓存目标解析。根外链接报错，外部 URL 跳过。wikilink 按标题原文匹配，MD 片段复用 heading_slug，再按文档顺序消解重复锚点。"
           ],
           "rel": [
             "src/lib.rs",
@@ -2408,8 +2454,7 @@
           "kind": "file",
           "desc": "CLI 二进制入口与参数解析",
           "detail": [
-            "bin obsidian-export：gumdrop 定义 Opts（source/destination、--frontmatter、--start-at、--no-recursive-embeds、--preserve-mtime、--missing-section、--fail-fast、--progress、--hard-linebreaks 等）与 CheckOpts；main() 手动派发首参数 check/update 子命令（gumdrop 不允许 free+command 混用），run_check() 逐链接报告并按 broken 数决定退出码（0/1/2）。--progress json 输出 JSON Lines 事件流（JSON_EVENT_SCHEMA_VERSION=1，与桌面端 events.rs 各持一份须同步）。",
-            "update 子命令：UpdateOpts（--download/--output/--asset/--proxy/--progress），run_update 双通道检测编排——--proxy 时直连优先、失败经代理重试一次（省共享代理出口的 GitHub API 限额），配代理时下载恒经代理；update-result 事件携带 channel 字段（direct/proxied），非法 proxy 值 exit 2"
+            "CLI 入口：gumdrop 解析导出和 check 参数，按首参数分派子命令（update 仅在 feature 启用时由 cli_update 处理）；--help 反映当前构建中可用的命令。导出与检查提供 --progress json 和对应退出码，事件 schema 版本与 Tauri 端同步。"
           ],
           "rel": [
             "desktop/src-tauri/src/sidecar.rs",
@@ -2452,9 +2497,8 @@
           "kind": "file",
           "desc": "更新检测与下载（双端共享）",
           "detail": [
-            "GitHub release 检测、版本比较、双意图资产挑选、ureq 流式下载与原子落盘",
-            "检测双通道 check_update_with_fallback：直连成功（任何 Ok 形态）绝不发代理请求，任何失败（网络/限流/解析）经代理重试一次、代理结果为最终结果；UpdateChannel 透出实际应答通道",
-            "normalize_proxy_url 收口 host:port / http://host:port（拒 https/socks scheme、缺端口、认证、IPv6 字面量）；UreqUpdateClient::new_with_proxy 构造全代理客户端（检测 5s 连接超时加速回退），new() 恒直连——不开 ureq proxy-from-env feature，环境变量代理从不生效"
+            "默认 update feature 下编译的更新业务：GitHub release 检测、版本比较、CLI/桌面资产挑选、ureq 流式下载与原子落盘。",
+            "更新检测直连优先，出错时只按显式代理重试一次并报告 direct/proxied；下载在配置代理时全程经代理。缺省不读代理环境变量，显式代理由 normalize_proxy_url 校验。"
           ],
           "tags": [
             "rust"
@@ -2486,11 +2530,33 @@
         "test"
       ],
       "children": {
+        "cli_test": {
+          "kind": "dir",
+          "desc": "CLI 契约测试子模块",
+          "children": {
+            "update.rs": {
+              "kind": "file",
+              "desc": "更新命令的本地 HTTP 契约",
+              "detail": [
+                "在 update feature 开启时接入 CLI 集成测试；本地 HTTP mock 覆盖 release 检测、资产选择、代理规则及 JSON 进度/落盘，不请求真实 GitHub。"
+              ],
+              "rel": [
+                "src/cli_update.rs",
+                "src/update.rs",
+                "tests/cli_test.rs"
+              ],
+              "tags": [
+                "sidecar",
+                "test"
+              ]
+            }
+          }
+        },
         "cli_test.rs": {
           "kind": "file",
           "desc": "CLI 契约测试（供桌面端依赖）",
           "detail": [
-            "约 700 行：经 CARGO_BIN_EXE_obsidian-export 子进程运行二进制，锁定参数/退出码/stdout 与 stderr 行为（头部注释明确为桌面端 sidecar 驱动 CLI 提供契约保障）。覆盖 --version/--help、参数错误 exit 2、--progress json 事件流、--fail-fast、start-at 越界、非 UTF-8 参数、check 子命令（逐链接判决文本与 JSON、无源参数 usage、目录遮蔽警告）。"
+            "用实际 CLI 子进程锁定参数、退出码、stdout/stderr、导出/检查事件和失败路径，同时核对 --help 只展示当前变体可用的命令。默认 feature 额外接入 cli_test/update.rs 的更新契约测试。"
           ],
           "rel": [
             "docs/sidecar-events.md",

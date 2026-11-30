@@ -4,6 +4,7 @@ version = "26.10.1"
 rust-version = "1.87"
 authors = ["Nick Groenen <nick@groenen.me>"]
 edition = "2018"
+resolver = "2"
 license = "BSD-2-Clause-Patent"
 readme = "README.md"
 repository = "https://github.com/zoni/obsidian-export"
@@ -25,16 +26,20 @@ doc = false
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
 
+[features]
+default = ["update"]
+update = ["dep:ureq"]
+
 [dependencies]
 eyre = "0.6.12"
-github-slugger = "0.1.0"
 gumdrop = "0.8.1"
 ignore = "0.4.22"
 pathdiff = "0.2.1"
 pulldown-cmark = "0.13.0"
 pulldown-cmark-to-cmark = "21.0.0"
 rayon = "1.10.0"
-regex = "1.10.5"
+# Heading slugs use general categories; link and diagram patterns need no other Unicode tables.
+regex = { version = "1.10.5", default-features = false, features = ["std", "perf", "unicode-gencat"] }
 serde = { version = "1.0.204", features = ["derive"] }
 serde_json = "1.0.120"
 serde_yaml = { package = "yaml_serde", version = "0.10" }
@@ -43,7 +48,7 @@ unicode-normalization = "0.1.23"
 filetime = "0.2.23"
 # ureq 2.x 维护分支：3.x 属破坏性 API 迁移，不随工具链升级顺带实施。
 # 仅开 rustls TLS，禁 gzip/charset 精简依赖面。
-ureq = { version = "2.12", default-features = false, features = ["tls"] }
+ureq = { version = "2.12", optional = true, default-features = false, features = ["tls"] }
 # 渲染临时工作目录（diagram 源文件与 tikz 中间产物），随 drop 自动清理。
 tempfile = "3.10.1"
 
@@ -52,10 +57,11 @@ pretty_assertions = "1.4.0"
 rstest = "0.26.0"
 walkdir = "2.5.0"
 
-# The profile that 'cargo dist' will build with
+# Shared by the standalone CLI and the desktop sidecar.
 [profile.dist]
 inherits = "release"
 lto = "thin"
+opt-level = "s"
 
 [lints.rust]
 nonstandard_style = { level = "warn", priority = -1 }

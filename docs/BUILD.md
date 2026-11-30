@@ -31,6 +31,19 @@ cargo clippy --all-targets  # lint（CI 零警告标准）
 `resolver.incompatible-rust-versions = "fallback"` 只影响桌面端 workspace，
 根 crate 的构建不受影响。
 
+### 完整版与精简版
+
+完整版默认启用 `update`，桌面安装包也使用完整版来保留更新检查。精简版只去掉
+更新命令及其网络依赖，保留导出、链接检查和 JSON 事件。
+
+```bash
+cargo build --locked --profile dist --bin obsidian-export
+cargo build --locked --profile dist --bin obsidian-export --no-default-features --target-dir target/lite
+```
+
+两版分别输出到 `target/dist/` 和 `target/lite/dist/`，Windows 文件名带 `.exe`。
+不要把精简版替换到桌面安装包的边车位置，否则桌面端的更新功能无法工作。
+
 ## 桌面端（Tauri）
 
 桌面端采用「桌面端 + 边车」架构：GUI 不实现任何转换逻辑，启动时把
@@ -43,8 +56,9 @@ cargo clippy --all-targets  # lint（CI 零警告标准）
 just desktop-dev     # 同步边车二进制并以 dev 模式启动应用
 ```
 
-`desktop-dev` 会先执行 `desktop-sync-sidecar`：以 release 构建 CLI、按
-当前平台 triple 复制为 `desktop/src-tauri/binaries/obsidian-export-<triple>.exe`。
+`desktop-dev` 会先执行 `desktop-sync-sidecar`：用与独立 CLI 发布版共享的
+`dist` profile 构建 CLI，再从 `target/dist/` 按当前平台 triple 复制到
+`desktop/src-tauri/binaries/obsidian-export-<triple>[.exe]`。
 **改动 CLI 代码后需重启 dev 会话才会生效**（同步只发生在启动时）。
 
 ### 测试与打包

@@ -9,6 +9,7 @@ import { resolve } from "node:path";
 
 const root = resolve(import.meta.dirname, "..", "..");
 const exe = process.platform === "win32" ? ".exe" : "";
+const profile = "dist";
 
 const rustcVv = execSync("rustc -vV", { cwd: root }).toString();
 const triple = rustcVv
@@ -20,7 +21,7 @@ if (!triple) {
   throw new Error(`could not read host triple from rustc -vV:\n${rustcVv}`);
 }
 
-execSync("cargo build --release --bin obsidian-export", {
+execSync(`cargo build --profile ${profile} --bin obsidian-export`, {
   cwd: root,
   stdio: "inherit",
 });
@@ -28,6 +29,6 @@ execSync("cargo build --release --bin obsidian-export", {
 const destDir = resolve(root, "desktop", "src-tauri", "binaries");
 mkdirSync(destDir, { recursive: true });
 const dest = resolve(destDir, `obsidian-export-${triple}${exe}`);
-copyFileSync(resolve(root, `target/release/obsidian-export${exe}`), dest);
+copyFileSync(resolve(root, "target", profile, `obsidian-export${exe}`), dest);
 
 console.log(`Sidecar synced -> desktop/src-tauri/binaries/obsidian-export-${triple}${exe}`);

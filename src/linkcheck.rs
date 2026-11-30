@@ -256,10 +256,17 @@ fn normalized_heading(text: &str) -> String {
 /// headings. The cached cross-file branch and the same-file branch both
 /// consume this sequence so their verdicts cannot drift apart.
 fn deduped_anchors(headings: &[String]) -> impl Iterator<Item = String> + '_ {
-    let mut slugger = github_slugger::Slugger::default();
-    headings
-        .iter()
-        .map(move |heading| slugger.slug(heading.trim()))
+    let mut used = HashSet::with_capacity(headings.len());
+    headings.iter().map(move |heading| {
+        let base = format_anchor(heading);
+        let mut anchor = base.clone();
+        let mut suffix = 1_usize;
+        while !used.insert(anchor.clone()) {
+            anchor = format!("{base}-{suffix}");
+            suffix = suffix.saturating_add(1);
+        }
+        anchor
+    })
 }
 
 /// Heading-derived anchors of one target note: the normalized heading names
@@ -1150,6 +1157,15 @@ not: [valid: yaml
         );
         let summary = check(&root);
         assert_eq!(summary.broken_links(), 0, "{:#?}", summary);
+    }
+
+    #[test]
+    fn duplicate_heading_anchors_skip_preexisting_suffixes() {
+        let headings = ["Dup-1", "Dup", "Dup", "Dup-1"].map(str::to_owned);
+        assert_eq!(
+            deduped_anchors(&headings).collect::<Vec<_>>(),
+            ["dup-1", "dup", "dup-2", "dup-1-1"]
+        );
     }
 
     #[test]
