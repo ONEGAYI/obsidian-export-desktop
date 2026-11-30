@@ -2,6 +2,23 @@
 
 <!-- towncrier release notes start -->
 
+## [26.11.0](https://github.com/ONEGAYI/obsidian-export-desktop/tree/v26.11.0) - 2026-11-30
+
+本版首次同时提供完整版和精简版 CLI，并缩小独立 CLI、桌面边车和 Windows 下载包。精简版不带更新功能，导出和链接检查保持不变。
+
+### New Features
+
+- 同一个版本提供完整版和精简版 CLI。完整版保留更新功能；精简版去掉更新及其网络依赖，仍能导出、检查链接并输出 JSON 事件。桌面安装包继续内置完整版。 ([#51](https://github.com/ONEGAYI/obsidian-export-desktop/pull/51))
+
+### Changes
+
+- 独立 CLI 与桌面边车使用面向体积的构建配置，精简未使用的正则功能，保留既有标题锚点和链接行为。Windows CLI 下载包现使用 Deflate 压缩。 ([#51](https://github.com/ONEGAYI/obsidian-export-desktop/pull/51))
+
+### Fixes
+
+- 修正 CLI 安装脚本的下载地址，让脚本从本项目的 GitHub Release 取包。升级 `pulldown-cmark` 至 `0.13.6`，并将 CLI 和桌面端的 `url` 升至 `2.5.9`，纳入 [RUSTSEC-2026-0414](https://rustsec.org/advisories/RUSTSEC-2026-0414.html)、[RUSTSEC-2026-0433](https://rustsec.org/advisories/RUSTSEC-2026-0433.html) 和 [RUSTSEC-2026-0592](https://rustsec.org/advisories/RUSTSEC-2026-0592.html) 的修复。 ([#51](https://github.com/ONEGAYI/obsidian-export-desktop/pull/51))
+
+
 ## [26.10.1](https://github.com/zoni/obsidian-export/tree/26.10.1) - 2026-10-22
 
 Bugfix release: aliases that start with inline markup (code spans, emphasis, math, inline HTML) now survive export as real markup instead of escaped literals, most visibly inside tables.
@@ -1234,6 +1251,7 @@ notable new feature.
 * Public release. [Nick Groenen]
 
 <!-- 变更链接 -->
+[26.11.0]: https://github.com/ONEGAYI/obsidian-export-desktop/compare/v26.10.1...v26.11.0
 [26.10.1]: https://github.com/ONEGAYI/obsidian-export-desktop/compare/v26.10.0...v26.10.1
 [26.10.0]: https://github.com/ONEGAYI/obsidian-export-desktop/compare/v26.9.3...v26.10.0
 [26.9.3]: https://github.com/ONEGAYI/obsidian-export-desktop/compare/v26.9.2...v26.9.3
