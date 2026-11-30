@@ -2,6 +2,7 @@ import { readdir, readFile, realpath, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, relative } from 'node:path';
 import ignore from 'ignore';
+import { compileGlobsetAlternate, hasGlobsetAlternate } from './glob-alternation.ts';
 import { windowsHiddenProbe } from './windows-hidden.ts';
 import type { WalkOptions } from '../contracts.ts';
 import { appendPath, comparePaths } from './paths.ts';
@@ -45,13 +46,38 @@ function slash(path: string): string {
   return process.platform === 'win32' ? path.replaceAll('\\', '/') : path;
 }
 
-async function readRules(path: string): Promise<Rules | undefined> {
-  const rules = await readOptional(path);
-  if (!rules) return;
+function simpleRules(rules: string): Rules {
   const matcher = ignore({ignorecase: false}).add(bytes(rules)) as unknown as DirectMatcher;
   return (candidate, isDirectory) => {
     const result = matcher._rules.test(bytes(isDirectory ? candidate + '/' : candidate), 'regex');
     return result.ignored ? 'ignore' : result.unignored ? 'include' : undefined;
+  };
+}
+
+async function readRules(path: string): Promise<Rules | undefined> {
+  const rules = await readOptional(path);
+  if (!rules) return;
+  if (!rules.includes('{')) return simpleRules(rules);
+
+  const groups: Rules[] = [];
+  let simple: string[] = [];
+  for (const line of rules.split(/\r?\n/u)) {
+    if (!hasGlobsetAlternate(line)) {
+      simple.push(line);
+    } else {
+      if (simple.length) groups.push(simpleRules(simple.join('\n')));
+      simple = [];
+      const alternate = compileGlobsetAlternate(line);
+      if (alternate) groups.push(alternate);
+    }
+  }
+  if (simple.length) groups.push(simpleRules(simple.join('\n')));
+  groups.reverse();
+  return (candidate, isDirectory) => {
+    for (const group of groups) {
+      const verdict = group(candidate, isDirectory);
+      if (verdict !== undefined) return verdict;
+    }
   };
 }
 
