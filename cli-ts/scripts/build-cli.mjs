@@ -2,6 +2,7 @@ import { mkdir, readFile, stat } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { build } from 'esbuild'
 import { packStandalone } from './standalone.mjs'
+import { writeNotices } from './notices.mjs'
 
 const root = resolve(import.meta.dirname, '..')
 const args = process.argv.slice(2)
@@ -41,7 +42,10 @@ if (args.length || !['full', 'lite', 'all'].includes(selection)) {
       }
     }
     const candidate = binary ? join(out, 'obsidian-export' + (process.platform === 'win32' ? '.exe' : '')) : script
-    if (binary) await packStandalone(script, candidate)
+    if (binary) {
+      await writeNotices(root, out, result.metafile.inputs)
+      await packStandalone(script, candidate)
+    }
     console.log(flavor + ' ' + triple + ': ' + candidate + ' (' + (await stat(candidate)).size + ' bytes)')
   }
 }

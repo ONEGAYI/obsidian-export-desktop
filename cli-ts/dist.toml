@@ -7,3 +7,6 @@ repository = "https://github.com/ONEGAYI/obsidian-export-desktop"
 license = "BSD-2-Clause-Patent"
 binaries = ["obsidian-export"]
 build-command = ["node", "scripts/dist-binary.mjs"]
+
+[dist]
+include = ["THIRD_PARTY_NOTICES.txt"]

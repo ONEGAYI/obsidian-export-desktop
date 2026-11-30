@@ -50,6 +50,8 @@ async function stageBinary() {
   }
   await copyFile(source, targetPath)
   if (process.platform !== 'win32') await chmod(targetPath, binary.mode & 0o777)
+  await copyFile(join(packageRoot, 'out', flavor, 'THIRD_PARTY_NOTICES.txt'),
+    join(packageRoot, 'THIRD_PARTY_NOTICES.txt'))
 }
 
 try {

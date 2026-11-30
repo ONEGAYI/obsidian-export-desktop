@@ -19,7 +19,7 @@
   ],
   "scripts": {
     "check": "tsc --noEmit",
-    "build": "tsc",
+    "build": "tsc && node scripts/prepare-library.mjs",
     "build:cli": "node scripts/build-cli.mjs",
     "parity": "node scripts/parity.mjs",
     "test": "node --test \"test/*.test.ts\""
