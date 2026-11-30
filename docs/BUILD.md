@@ -48,6 +48,9 @@ Node 运行时。Node 24 的 Linux x64 GNU 二进制需要 glibc 2.28 和 Linux 
 不能当作 CentOS 7 的静态 musl 包。
 不要把精简版替换到桌面安装包的边车位置，否则桌面端的更新功能无法工作。
 
+`--preserve-mtime` 通过 Node 文件系统接口复制修改时间。若工作流要求 NTFS 的
+100ns 刻度或 1970 年以前的 Windows 时间戳也精确一致，仍使用旧 Rust CLI。
+
 要用 Rust CLI 验证同一份输入，以实际旧二进制做对照：
 
 ```bash
