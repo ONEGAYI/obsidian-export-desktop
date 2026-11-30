@@ -15,7 +15,13 @@
     }
   },
   "files": [
-    "dist"
+    "dist/index.*",
+    "dist/contracts.*",
+    "dist/check",
+    "dist/diagrams",
+    "dist/export",
+    "dist/vault",
+    "dist/LICENSE"
   ],
   "scripts": {
     "check": "tsc --noEmit",
@@ -25,7 +31,6 @@
     "test": "node --test \"test/*.test.ts\""
   },
   "dependencies": {
-    "https-proxy-agent": "7.0.6",
     "ignore": "7.0.17",
     "mdast-util-from-markdown": "2.1.0",
     "mdast-util-gfm": "3.1.0",
@@ -38,6 +43,7 @@
     "@types/mdast": "4.0.4",
     "@types/node": "18.19.130",
     "esbuild": "0.28.2",
+    "https-proxy-agent": "7.0.6",
     "postject": "1.0.0-alpha.6",
     "typescript": "6.0.3"
   }

@@ -44,6 +44,7 @@ Release。将附件和说明核对齐全后从草稿发布。`dist-workspace.tom
       精简版没有，两版都能导出和检查链接。从本次产物清单逐项选取附件；
       确认包内包含 `THIRD_PARTY_NOTICES.txt`，并用目标平台实际运行二进制。
       Linux GNU 需要打包所用 Node 运行时支持的系统，不能宣称支持 CentOS 7。
+      macOS Intel 的 Node 24 单文件应用不在上游支持范围；跑通独立可执行文件之前不挂该平台产物。
       `target/distrib/` 可能残留历史版本，不要把整个目录上传。
       安装脚本的下载地址应指向本 fork 的本次标签，而不是上游仓库。
       桌面包用 `just desktop-build` 本地构建，保留完整版边车。用

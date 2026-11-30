@@ -124,3 +124,33 @@ test('truncated assets leave no file or download-end event', async t => {
   assert.deepEqual(await readdir(dir), [])
   assert.match(r.stderr.at(-1)!, /download failed: network error:/)
 })
+
+test('a proxy that accepts TCP but never answers CONNECT is bounded and closed', { timeout: 13_000 }, async t => {
+  const origin = createServer((_req, res) => res.writeHead(503).end())
+  const originPort = await listening(origin)
+  t.after(() => origin.close())
+  const pending = new Set<import('node:stream').Duplex>()
+  const proxy = createServer()
+  proxy.on('connect', (_request, socket) => {
+    pending.add(socket)
+    socket.on('close', () => pending.delete(socket))
+    socket.on('end', () => socket.end())
+    // Consume the TCP stream so the fixture will observe a peer FIN.
+    socket.resume()
+  })
+  const proxyPort = await listening(proxy)
+  t.after(() => {
+    for (const socket of pending) socket.destroy()
+    proxy.close()
+  })
+  const handle = makeUpdateHandler({ version: '26.11.0', triple,
+    latestUrl: 'http://127.0.0.1:' + originPort + '/latest' })
+  const r = recorder()
+  assert.equal(await handle({ asset: 'cli', download: false, proxy: 'http://127.0.0.1:' + proxyPort }, 'json', r.io), 1)
+  assert.deepEqual(r.stdout, [])
+  assert.match(r.stderr[0], /network error: request timed out/)
+  // Let the server observe the peer disconnect. The test hook must not be
+  // the first thing that removes the hanging proxy socket.
+  if (pending.size) await Promise.all([...pending].map(socket => once(socket, 'close')))
+  assert.equal(pending.size, 0)
+})

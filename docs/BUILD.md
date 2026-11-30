@@ -31,7 +31,7 @@ npm --prefix cli-ts test
 
 同一个模块导出 `exportVault`、`checkVault` 及其选项和事件类型，入口为
 `cli-ts/dist/index.js`。构建结果可在 Node 18 及以上运行；其他项目在构建时导入，
-不需要启动 CLI。用 `npm pack --prefix cli-ts` 可生成供本地接入的模块包。
+不需要启动 CLI。用 `npm pack ./cli-ts` 可生成供本地接入的模块包。
 
 ### 完整版与精简版
 
@@ -44,15 +44,19 @@ npm --prefix cli-ts run build:cli -- --binary all
 
 两版分别输出到 `cli-ts/out/full/` 和 `cli-ts/out/lite/`，Windows 文件名带 `.exe`。
 不传 `--binary` 时只生成可用 Node 启动的 `.cjs`，用于开发与差分；独立二进制内嵌
-Node 运行时。Linux GNU 二进制需满足打包所用运行时的系统要求，不能当作静态 musl 包。
+Node 运行时。Node 24 的 Linux x64 GNU 二进制需要 glibc 2.28 和 Linux 4.18 或更高，
+不能当作 CentOS 7 的静态 musl 包。
 不要把精简版替换到桌面安装包的边车位置，否则桌面端的更新功能无法工作。
 
 要用 Rust CLI 验证同一份输入，以实际旧二进制做对照：
 
 ```bash
 cargo build --locked --profile dist --bin obsidian-export
-node cli-ts/scripts/parity.mjs <Rust-CLI> cli-ts/out/full/obsidian-export.cjs
+npm --prefix cli-ts run build:cli -- full
+node cli-ts/scripts/parity.mjs target/dist/obsidian-export cli-ts/out/full/obsidian-export.cjs
 ```
+
+Windows 将对照二进制路径写作 `target/dist/obsidian-export.exe`。
 
 ## 桌面端（Tauri）
 

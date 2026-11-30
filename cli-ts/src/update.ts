@@ -75,8 +75,10 @@ function pickAsset(assets: readonly ReleaseAsset[], intent: 'cli' | 'desktop', t
     && !/\.sha256$/i.test(name))
 }
 
-function transferResponse(url: URL, policy: Transfer, signal: AbortSignal, proxy: HttpsProxyAgent<string> | undefined) {
+function transferResponse(url: URL, policy: Transfer, controller: AbortController,
+  proxy: HttpsProxyAgent<string> | undefined) {
   return new Promise<IncomingMessage>((resolve, reject) => {
+    const signal = controller.signal
     if (url.protocol !== 'http:' && url.protocol !== 'https:') {
       reject(new Error('unsupported URL protocol ' + url.protocol))
       return
@@ -92,7 +94,10 @@ function transferResponse(url: URL, policy: Transfer, signal: AbortSignal, proxy
       clearTimeout(connectTimer)
       resolve(response)
     })
-    const connectTimer = setTimeout(() => req.destroy(new Error('connection timed out')), policy.connectMs)
+    // The proxy agent exposes the socket only after its CONNECT reply.
+    // Apply the whole-request deadline to that reply, as on the Rust route.
+    const connectTimer = proxy ? undefined
+      : setTimeout(() => controller.abort(new Error('connection timed out')), policy.connectMs)
     req.on('socket', socket => {
       const done = () => clearTimeout(connectTimer)
       if (!socket.connecting) done()
@@ -100,7 +105,7 @@ function transferResponse(url: URL, policy: Transfer, signal: AbortSignal, proxy
     })
     req.on('error', err => {
       clearTimeout(connectTimer)
-      reject(err)
+      reject(signal.aborted ? signal.reason : err)
     })
     req.end()
   })
@@ -112,13 +117,18 @@ async function transfer<T>(input: string, policy: Transfer, read: (response: Inc
   const cancel = () => controller.abort(policy.signal?.reason)
   const timer = setTimeout(() => controller.abort(new Error('request timed out')), policy.totalMs)
   const canonicalProxy = policy.proxy?.replace(/:\+?([0-9]+)$/, (_m, digits: string) => ':' + Number(digits))
-  const agent = canonicalProxy ? new HttpsProxyAgent(canonicalProxy) : undefined
+  let agent: HttpsProxyAgent<string> | undefined
   policy.signal?.addEventListener('abort', cancel, { once: true })
   try {
     if (policy.signal?.aborted) cancel()
+    // The CONNECT socket is not owned by ClientRequest until the proxy
+    // answers. Pass the same abort signal to the agent's net.connect.
+    if (canonicalProxy) {
+      agent = new HttpsProxyAgent(canonicalProxy as `http://${string}`, { signal: controller.signal })
+    }
     let url = new URL(input)
     for (let redirects = 0; ; redirects++) {
-      const response = await transferResponse(url, policy, controller.signal, agent)
+      const response = await transferResponse(url, policy, controller, agent)
       try {
         const status = response.statusCode ?? 0
         const location = response.headers.location
