@@ -120,24 +120,19 @@ jobs:
           version: 11
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
-          node-version: 22
+          node-version: 24
           cache: pnpm
           cache-dependency-path: desktop/pnpm-lock.yaml
       - name: Install rust toolchain
         shell: bash
         run: rustup show
-      # Cache both target dirs: the repo root (sidecar build) and the
-      # desktop workspace, which the root's automatic caching cannot see.
-      # No "-> crate" suffix here: the right-hand side of the arrow names
-      # the target directory inside the workspace (default "target"), not
-      # the crate — pointing it at the crate name would silently cache a
-      # nonexistent path.
+      # The Tauri Rust crate is its own workspace. The TS sidecar is built
+      # separately before Cargo validates externalBin.
       - uses: Swatinem/rust-cache@9d47c6ad4b02e050fd481d890b2ea34778fd09d6 # v2
         with:
-          workspaces: |
-            .
-            desktop/src-tauri
+          workspaces: desktop/src-tauri
       - run: pnpm -C desktop install --frozen-lockfile
+      - run: npm --prefix cli-ts ci --ignore-scripts
       # Hard ordering constraint: the desktop build script verifies the
       # externalBin binary at compile time and binaries/ is gitignored, so
       # the sidecar must be built into place before anything else runs.
@@ -145,3 +140,29 @@ jobs:
       - run: pnpm -C desktop run build
       - run: pnpm -C desktop test
       - run: cargo test --manifest-path desktop/src-tauri/Cargo.toml
+
+  cli-ts:
+    name: TypeScript CLI (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            exe: .exe
+          - os: ubuntu-latest
+            exe: ''
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: cli-ts/package-lock.json
+      - uses: ./.github/actions/setup-ci
+      - run: npm --prefix cli-ts ci --ignore-scripts
+      - run: npm --prefix cli-ts run build
+      - run: npm --prefix cli-ts test
+      - run: npm --prefix cli-ts run build:cli -- all
+      - run: cargo build --locked --profile dist --bin obsidian-export
+      - run: node cli-ts/scripts/parity.mjs "target/dist/obsidian-export${{ matrix.exe }}" cli-ts/out/full/obsidian-export.cjs

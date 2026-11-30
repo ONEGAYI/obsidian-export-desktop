@@ -1,12 +1,8 @@
 # Release process
 
-Fork 现状要点：**v26.9.0 起 tag 推送已能自动触发 release workflow**（v26.8.x
-时代从不触发系当时 tag 模式 `**[0-9]+.[0-9]+.[0-9]+*` 不匹配 `vX.Y.Z`，模式
-手改为 `v*.*.*` 并补 `workflow_dispatch` 后已恢复；因此 `dist-workspace.toml`
-配了 `allow-dirty = ["ci"]` 放行 cargo-dist 对 release.yml 的漂移检查；
-此处取列表，不能写成布尔值。勿在 tag 已触发时再手动 dispatch，会产生
-重复 run 需取消其一）。Windows 产物按本地构建路径准备；macOS/Linux 曾长时间排队，
-按下方的双版本和分批规则处理。
+推送 `vX.Y.Z` 标签会触发 Release 工作流，生成 TS CLI 两版与安装脚本，不自动公开
+Release。将附件和说明核对齐全后从草稿发布。`dist-workspace.toml` 的
+`allow-dirty = ["ci"]` 保留配对构建流程，不覆盖工作流。
 
 ## 版本与变更登记
 
@@ -16,7 +12,7 @@ Fork 现状要点：**v26.9.0 起 tag 推送已能自动触发 release workflow*
       片段生命周期：PR 合并时登记、下次发布时被 towncrier 消费删除——目录里
       存在上次发布之后登记的片段是**正常待发状态**，不是残留；发布完成后目录
       应只剩 `.gitignore`
-- [ ] `just set-version X.Y.Z` 一次对齐六处版本（根 crate 两处 + 桌面端四处）；
+- [ ] `just set-version X.Y.Z` 一次对齐 Rust、桌面端与 TS CLI 的清单和锁文件；
       CalVer `YY.MM.PATCH` 不得跳月，`just set-version` 拒绝降级。依赖
       cargo-edit（仓库工具链锁 1.98，已高于 0.13.13 要求的 1.92，可直接
       `cargo install cargo-edit --locked`）
@@ -32,20 +28,22 @@ Fork 现状要点：**v26.9.0 起 tag 推送已能自动触发 release workflow*
 ## 发布与产物
 
 - [ ] **先确定唯一发布入口**：推送分支和标签分开操作；标签需指向已核对的发布提交。
-      只有能收齐两版、并按[发布说明模板](Release-notes-template.md)生成附件章节的
-      流程才可以自动公开 Release。若自动流程只收完整版，本次改走手动草稿路径，
-      并在推送标签前确认同一标签的自动流程不会抢先公开。已由标签触发的任务不要
+      已由标签触发的任务不要
       重复 dispatch；确需补跑时，先查 `gh run list --workflow=release.yml -R ONEGAYI/obsidian-export-desktop`，
       再用 `gh workflow run release.yml --ref {{Tag}} -R ONEGAYI/obsidian-export-desktop`。
 - [ ] **构建同一标签的两版 CLI**：`cargo dist --version` 须与 `dist-workspace.toml` 的
-      `cargo-dist-version` 一致（0.30.0 起 Windows ZIP 使用 Deflate）。完整版按常规运行
+      `cargo-dist-version` 一致（0.30.0 起 Windows ZIP 使用 Deflate）。本地构建用与目标
+      一致的 Node 24 宿主先跑 `npm --prefix cli-ts ci --ignore-scripts`。完整版按常规运行
       `cargo dist build --tag {{Tag}}`；这一路也生成安装脚本和源码包。
-      精简版用同一标签的独立构建副本，仅在副本的 `dist-workspace.toml` 的 `[dist]` 中
-      添加 `default-features = false`，运行 `cargo dist build --tag {{Tag}} --artifacts=local --target {{Triple}}`。
-      逐个目标收集两个包，按模板重命名精简包及其校验文件，更新校验文件内的文件名
-      与 `sha256.sum`。不要把精简包写到完整版的发布输出目录。
+      精简版在同一标签的独立检出设置 `OBSIDIAN_EXPORT_CLI_FLAVOR=lite`，运行
+      `cargo dist build --tag {{Tag}} --artifacts=local --target {{Triple}}`。使用
+      `node cli-ts/scripts/stage-lite.mjs {{LiteDistrib}} {{FullDistrib}} {{Triple}}`
+      收录并改名精简包，最后用 `--aggregate {{FullDistrib}}` 把精简包校验加入 `sha256.sum`。
+      CLI 安装器和更新器只选择完整版。
 - [ ] **核对两版和桌面包**：两版解包后 `--version` 与标签一致，完整版有 `update`，
       精简版没有，两版都能导出和检查链接。从本次产物清单逐项选取附件；
+      确认包内包含 `THIRD_PARTY_NOTICES.txt`，并用目标平台实际运行二进制。
+      Linux GNU 需要打包所用 Node 运行时支持的系统，不能宣称支持 CentOS 7。
       `target/distrib/` 可能残留历史版本，不要把整个目录上传。
       安装脚本的下载地址应指向本 fork 的本次标签，而不是上游仓库。
       桌面包用 `just desktop-build` 本地构建，保留完整版边车。用

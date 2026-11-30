@@ -1,35 +1,37 @@
 # 构建指南
 
-本文介绍如何从源码构建本项目，包括 CLI、Rust 库与桌面端（Tauri GUI）。
+本文介绍如何构建 TypeScript CLI、可导入的导出模块和 Tauri 桌面端。根目录的 Rust
+库与 CLI 保留给已有 Cargo 调用方和迁移差分测试；常规边车和独立 CLI 产物来自 `cli-ts/`。
 
 ## 环境要求
 
 | 工具 | 版本 | 说明 |
 |------|------|------|
 | Rust | 1.98（以 `rust-toolchain.toml` 固定为准） | rustup 会自动安装指定版本 |
+| Node.js | 24 | 构建、测试及打包成独立边车；终端用户无需安装 Node |
 | pnpm | ≥ 9 | 桌面端前端依赖管理与命令入口 |
 | just | 1.53.x | 常用任务入口（见下文 Windows 注意事项） |
 | uvx | 可选 | 仅发布 CHANGELOG 时需要（towncrier） |
 
-桌面端首次构建前，进入 `desktop/` 安装前端依赖：
+首次构建时安装 CLI 和桌面依赖：
 
 ```bash
+npm --prefix cli-ts ci --ignore-scripts
 pnpm -C desktop install
 ```
 
 ## CLI 与库
 
-根目录是一个标准 Rust crate（CLI 与库同仓）：
+在同一个工作树构建模块和运行契约测试：
 
 ```bash
-cargo build          # 构建
-cargo test           # 全量测试（含集成测试）
-cargo clippy --all-targets  # lint（CI 零警告标准）
+npm --prefix cli-ts run build
+npm --prefix cli-ts test
 ```
 
-依赖版本受 MSRV 约束：`desktop/src-tauri/.cargo/config.toml` 中的
-`resolver.incompatible-rust-versions = "fallback"` 只影响桌面端 workspace，
-根 crate 的构建不受影响。
+同一个模块导出 `exportVault`、`checkVault` 及其选项和事件类型，入口为
+`cli-ts/dist/index.js`。构建结果可在 Node 18 及以上运行；其他项目在构建时导入，
+不需要启动 CLI。用 `npm pack --prefix cli-ts` 可生成供本地接入的模块包。
 
 ### 完整版与精简版
 
@@ -37,12 +39,20 @@ cargo clippy --all-targets  # lint（CI 零警告标准）
 更新命令及其网络依赖，保留导出、链接检查和 JSON 事件。
 
 ```bash
-cargo build --locked --profile dist --bin obsidian-export
-cargo build --locked --profile dist --bin obsidian-export --no-default-features --target-dir target/lite
+npm --prefix cli-ts run build:cli -- --binary all
 ```
 
-两版分别输出到 `target/dist/` 和 `target/lite/dist/`，Windows 文件名带 `.exe`。
+两版分别输出到 `cli-ts/out/full/` 和 `cli-ts/out/lite/`，Windows 文件名带 `.exe`。
+不传 `--binary` 时只生成可用 Node 启动的 `.cjs`，用于开发与差分；独立二进制内嵌
+Node 运行时。Linux GNU 二进制需满足打包所用运行时的系统要求，不能当作静态 musl 包。
 不要把精简版替换到桌面安装包的边车位置，否则桌面端的更新功能无法工作。
+
+要用 Rust CLI 验证同一份输入，以实际旧二进制做对照：
+
+```bash
+cargo build --locked --profile dist --bin obsidian-export
+node cli-ts/scripts/parity.mjs <Rust-CLI> cli-ts/out/full/obsidian-export.cjs
+```
 
 ## 桌面端（Tauri）
 
@@ -56,8 +66,8 @@ cargo build --locked --profile dist --bin obsidian-export --no-default-features 
 just desktop-dev     # 同步边车二进制并以 dev 模式启动应用
 ```
 
-`desktop-dev` 会先执行 `desktop-sync-sidecar`：用与独立 CLI 发布版共享的
-`dist` profile 构建 CLI，再从 `target/dist/` 按当前平台 triple 复制到
+`desktop-dev` 会先执行 `desktop-sync-sidecar`：构建与独立 CLI 同源的完整版，
+再从 `cli-ts/out/full/` 按当前平台 triple 复制到
 `desktop/src-tauri/binaries/obsidian-export-<triple>[.exe]`。
 **改动 CLI 代码后需重启 dev 会话才会生效**（同步只发生在启动时）。
 

@@ -245,7 +245,7 @@
             },
             "release.yml": {
               "kind": "file",
-              "desc": "cargo-dist 自动发布工作流",
+              "desc": "双版本发布产物工作流",
               "detail": [
                 "由 dist 生成后手工修补：tag 匹配 v*.*.*，并保留 workflow_dispatch 补跑入口；安装版本与 dist-workspace.toml 同步。job 链：plan → build-local-artifacts（平台矩阵）→ build-global-artifacts → host（gh release 创建）→ custom-publish-crate → announce；权限 contents:write。"
               ],

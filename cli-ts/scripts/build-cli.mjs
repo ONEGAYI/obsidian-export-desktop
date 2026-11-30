@@ -1,10 +1,11 @@
 import { mkdir, readFile, stat } from 'node:fs/promises'
-import { join, resolve } from 'node:path'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { build } from 'esbuild'
 import { packStandalone } from './standalone.mjs'
 import { writeNotices } from './notices.mjs'
 
-const root = resolve(import.meta.dirname, '..')
+const root = fileURLToPath(new URL('../', import.meta.url))
 const args = process.argv.slice(2)
 const binary = args[0] === '--binary'
 if (binary) args.shift()

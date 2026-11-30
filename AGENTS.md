@@ -13,7 +13,7 @@
 | 部分 | 形态 | 职责 |
 |------|------|------|
 | 桌面端 | Tauri 2 + React/TS（`desktop/`，脚手架已就绪） | 一切 GUI 事务：界面渲染、文件与文件夹选择、转换选项配置、进度与结果展示；边车进程编排（spawn/事件流消费/取消）在 Tauri 的 Rust 后端 |
-| 边车 | 已有 CLI | 实际业务：遍历 vault，将 Obsidian 方言语法（wikilink 双链、嵌入等）转换为通用 Markdown。**callout（`> [!NOTE]` 等）不在转换范围内，导出时原样保留**，通用 Markdown 渲染器会将其显示为字面文本 |
+| 边车 | TypeScript CLI（`cli-ts/`） | 实际业务：遍历 vault，将 Obsidian 方言语法（wikilink 双链、嵌入等）转换为通用 Markdown。**callout（`> [!NOTE]` 等）不在转换范围内，导出时原样保留**，通用 Markdown 渲染器会将其显示为字面文本 |
 
 职责边界是硬约束：
 
@@ -22,12 +22,15 @@
 
 桌面端调用边车的事件流契约（`--progress json` 的 JSON Lines 协议、终止协议、退出码、路径约定）见 [docs/sidecar-events.md](docs/sidecar-events.md)。
 
+TS 模块、独立 CLI 和桌面边车使用同一个引擎；构建与 Rust 行为差分入口见 [docs/BUILD.md](docs/BUILD.md)。
+根 Rust crate 保留兼容入口和测试基线，不是桌面边车或 GitHub Release 的默认构建源。
+
 ## 仓库约定
 
 - 远端策略已定：fork 上游 zoni/obsidian-export 并改名为 [ONEGAYI/obsidian-export-desktop](https://github.com/ONEGAYI/obsidian-export-desktop)。`origin` 指向 fork（SSH，桌面端开发主远端），`upstream` 指向上游（同步用）。
 - `desktop` 分支直接推送 fork；面向上游的 issue/commit/PR 使用英文（贡献上游时走 PR），本地自有提交与文档使用中文。
 - **发布（fork 现状）**：**版本方案是 CalVer `YY.MM.PATCH`**——前两段是发布当月的年月（日历时间戳、不承载语义，勿按 SemVer 理解成「minor 进位表示新功能」），第三段是该月内第几次发布（功能新增与 Bug 修复同样只递增此位），**版本不得跳月**（2026 年 9 月的发布都是 26.9.x）。发布操作、towncrier 片段规范与全部实况教训（tag 触发与 dispatch 叠加、runner 紧张不等、Windows 产物本地双路构建、`target/distrib/` 旧残留、分支与 tag 分开推等）集中在 [docs/Release-checklist.md](docs/Release-checklist.md)。片段生命周期一句话：PR 合并时登记 `changelog.d/<PR>.<type>.md`、下次发布时被 towncrier 消费——目录里存在上次发布之后登记的片段是**正常待发状态**，不是残留。本地直合 desktop 的变更要拿 PR 号供 CHANGELOG 引用时：先推 feature 分支并 `gh pr create`，再推 desktop——GitHub 检测 head commits 已可达 base 会自动标记 merged（PR #34 即此法所得）。
-- **双版本发布与附件说明**：发布或编写 Release notes 时，使用[发布说明模板](docs/Release-notes-template.md)。同一平台的 CLI 完整版和精简版必须一起上架。
+- **双版本发布与附件说明**：Release 工作流准备两版 CLI 产物，不自动公开。每个平台的两版必须一起上架，附件说明使用[发布说明模板](docs/Release-notes-template.md)。
 - **README 是双语的**：`bash docs/generate.sh` 用 obsidian-export 自身导出 docs vault，展开 `docs/_combined.md` 与 `docs/_combined.zh.md` 生成根 `README.md`（英文）与 `README.zh.md`（中文），两份顶部互为语言入口。改 README 一律改 `docs/` 下对应源（中文为 `.zh.md` 成对文件）再重新生成，禁止直接编辑产物；两语言版本内容需人工保持对照。
 - 注意 gh CLI 在本仓库目录下无默认 repo 时会解析到 upstream：查 fork 的 release/run 一律带 `-R ONEGAYI/obsidian-export-desktop`。
 - **CI 工具链与文件坑（本地全绿 ≠ CI 绿）**：
@@ -49,13 +52,13 @@
 - GUI 极简原则：桌面端缺陷一律优先修在 core/CLI 层，桌面端只做展示（正确性/稳健性/性能三阶段加固已完成并经两轮子代理审查-修复-复审闭环）。
 - 常用命令：`just desktop-sync-sidecar`（构建 CLI 并复制到 `desktop/src-tauri/binaries/`，**改动 CLI 后必须重跑**）、`just desktop-dev`、`just desktop-build`、`just desktop-test`、`just desktop-release <tag>`（构建 + 版本校验 + 空格改点 + 上传安装包到 release，`--dry-run` 预览须经 pnpm 直调：`pnpm -C desktop run release -- <tag> --dry-run`）、`just clean <target|desktop|sidecar|all>`（清理中间产物与依赖，范围可选）。
 - 前端测试：vitest（`pnpm -C desktop test`，复用 vite.config.ts 的 `@` alias 零额外配置），测试文件与源码同目录（`src/**/*.test.ts`，显式 import vitest API）；含 zh/en 字典占位符集合一致性测试（Widen 宽化抹掉字面量类型，编译期校验不可行，由测试锁定）。
-- CI 覆盖：`ci.yml` 的 desktop job（windows-latest）跑 `install → sync-sidecar`（硬顺序：桌面 build script 编译期校验 externalBin，binaries/ 又被 gitignore）`→ tsc+vite build → vitest → cargo test`（桌面 workspace）；rust-cache `workspaces` 同时缓存根 `target/` 与 `desktop/src-tauri/target`（注意 `->` 右侧是 target 目录名非 crate 名，写错会静默失效）。
+- CI 覆盖：`ci.yml` 在 Windows、Linux 构建 TS CLI 并对照 Rust。desktop job（Windows）先安装 CLI 和前端依赖并同步完整边车，再跑前端构建、vitest 与桌面 Rust 测试；Tauri 编译期校验 `externalBin`。
 - 完整构建说明（含 Windows 坑与图标替换）见 [docs/BUILD.md](docs/BUILD.md)（中文，面向人类读者）。
 - `desktop/src-tauri` 是独立 cargo workspace（自持 `[workspace]`），不影响根 crate 与 cargo-dist；`.cargo/config.toml` 启用 MSRV 感知解析（工具链锁 1.98）。
 - 前端：Tailwind v4 + 手搭 shadcn 层（shadcn CLI 与当前 Node 生态冲突，组件手写在 `src/components/ui/`；CLI 修复后可迁移）。主题三态（light/dark/system，`src/lib/theme.ts`）；用户偏好存 localStorage：路径记忆、「保留根文件夹」（`obsidian-export-*` 逐项键）与转换选项（`obsidian-export-options` 单键 JSON，见 `src/lib/options.ts`）。视觉为纸白淡紫（浅）/石墨柔紫（深）双配色——语义变量集中在 `src/index.css`（注意页面底色走根容器的 `--background-secondary` 而非 `--background`，头注释有分工说明）；布局宽高独立断点（宽 ≥1000 / 高 ≥640，`src/lib/layout.ts` 纯函数 + `useSyncExternalStore` hook）：宽屏首页出右栏只读配置摘要、运行/结果页并排（结构类布局单一来源走 JS 断点，防滚动条宽度致 JS/CSS 分歧），矮窗根文件夹输出区压缩为单行胶囊，折叠区域从 DOM 移除。首页与确认框共用后端 `resolve_export_paths` 的输出位置预览（`lib/preview.ts` 防抖控制器，代际计数丢弃迟到结果）。
 - i18n：界面文案抽离为字典（`src/i18n/`，zh 为结构基准、`Widen` 宽化出 `Dict` 类型锁两份字典键一致），运行时经项目首个 React Context（`I18nProvider`）分发；语言三态 zh/en/system（跟随系统按 `navigator.languages` 是否含 zh 前缀判定），偏好存 `obsidian-export-language`，生效语言同步 `document.documentElement.lang`；标题栏下拉（`LanguageMenu`，radix dropdown-menu）三态互转。Rust/CLI 侧英文技术错误原文透传，不进字典。
-- 版本号统一由 `just set-version X.Y.Z` 控制：一次对齐六处——根 crate（`Cargo.toml` + `Cargo.lock`）与桌面端三处（`desktop/package.json`、`desktop/src-tauri/tauri.conf.json`、`desktop/src-tauri/Cargo.toml` + 其 `Cargo.lock`），避免安装包文件名与 release 版本错位（26.8.2 起对齐）。`make-new-release` 已接入该目标。依赖 cargo-edit（当前工具链 1.98 已高于其要求，仓库内可直接 `cargo install cargo-edit`，见 [docs/Release-checklist.md](docs/Release-checklist.md)）；`cargo set-version` 拒绝降级（发布防呆，误 bump 的还原属手动操作）。桌面端 lock 由脚本 sed 直接修补——桌面 workspace 的 build script 依赖已同步的 sidecar 二进制，`cargo check` 在 clean 后不可用。
-- 事件流消费遵守 `docs/sidecar-events.md` 契约（导出 / check / update 三种事件方言）；schema 版本常量在 `desktop/src-tauri/src/events.rs` 与 CLI 的 `main.rs` 各有一份，升级时同步改。
+- 版本号统一由 `just set-version X.Y.Z` 控制，对齐根 Rust crate、桌面端以及 `cli-ts` 的 npm 清单、锁文件和 dist 清单；`make-new-release` 复用同一入口。桌面 workspace 从空检出验证前需先同步边车。
+- 事件流消费遵守 `docs/sidecar-events.md`（导出 / check / update）；更改 schema 时同步修改 TS CLI 的 `dispatch.ts` 与桌面 Rust 的 `events.rs`。
 - 设置视图为分页式（`OptionsView`：左侧导航六页「转换行为 / 内容过滤 / 文件与过程 / 图表渲染 / 链接检查 / 关于与更新」，窄窗降级横排页签；页签实现 ARIA tabs 模式的 roving tabindex 与方向键导航）。链接检查：导出成功且开关开启时前端自动 invoke `start_check`，检查 vault 源时由 Rust 侧 `build_check_args` 转发与导出一致的非默认过滤项（walk 集对齐；tag 后处理不参与 check），检查导出产物时恒传 `--no-git` 并使 `--hidden` 与导出一致（CLI 默认值本身是过滤——产物目录在 git 仓库内会被 gitignore 静默排除成假阴性）；check 与导出共用 child 槽，`cancel_export` 通杀，`start_export` 返回实际落点供「检查产物」定位；check 流的解析/IO 错误走独立 `check-error` 通道（导出日志视图在检查期已卸载，混入 sidecar-error 会不可见）。
 
 ## Agent skills
@@ -92,7 +95,7 @@ obsidian-export-desktop/
 │   └── workflows/     # CI 工作流目录
 │       ├── ci.yml            # CI 测试工作流
 │       ├── publish-crate.yml # 可复用发布到 crates.io 工作流
-│       └── release.yml       # cargo-dist 自动发布工作流
+│       └── release.yml       # 双版本发布产物工作流
 ├── .gitignore              # 根忽略规则
 ├── .pre-commit-config.yaml # 本地与 CI 共用提交钩子
 ├── .scratch/…              # 规划快照与交接材料

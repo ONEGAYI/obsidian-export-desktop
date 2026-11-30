@@ -64,9 +64,8 @@ add-changelog:
 preview-changelog:
     {{towncrier_cmd}} build --draft --version $(just _get-next-version-number)
 
-# Bump the version everywhere in one go: root crate (Cargo.toml + Cargo.lock)
-# and the desktop app (package.json, tauri.conf.json, src-tauri/Cargo.toml and
-# its Cargo.lock). Requires cargo-edit (`cargo install cargo-edit`).
+# Bump the Rust oracle, the TypeScript CLI and the desktop app in one go.
+# Requires cargo-edit (`cargo install cargo-edit`) and Node.js.
 set-version version:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -80,6 +79,7 @@ set-version version:
     # and recovering from a mistaken bump is a manual, deliberate edit.
     cargo set-version "${VERSION}"
     cargo set-version --manifest-path desktop/src-tauri/Cargo.toml "${VERSION}"
+    node cli-ts/scripts/set-version.mjs "${VERSION}"
 
     # The two JSON manifests carry the version as a top-level field (two-space
     # indent) — nothing else in either file uses that shape.
@@ -93,7 +93,7 @@ set-version version:
     sed -i -E "/^name = \"obsidian-export\"$/,+1 s/^version = \"[^\"]+\"/version = \"${VERSION}\"/" Cargo.lock
     sed -i -E "/^name = \"obsidian-export-desktop\"$/,+1 s/^version = \"[^\"]+\"/version = \"${VERSION}\"/" desktop/src-tauri/Cargo.lock
 
-    printf "version %s set in: Cargo.toml, Cargo.lock, desktop/package.json, desktop/src-tauri/tauri.conf.json, desktop/src-tauri/Cargo.toml, desktop/src-tauri/Cargo.lock\n" "${VERSION}"
+    printf "version %s set in the Rust crates, desktop manifests and TypeScript CLI\n" "${VERSION}"
 
 # Create a new release
 make-new-release:
