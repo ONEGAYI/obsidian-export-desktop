@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process'
 import { Buffer } from 'node:buffer'
-import { mkdtemp, mkdir, readdir, readFile, rm } from 'node:fs/promises'
+import { copyFile, mkdtemp, mkdir, readdir, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -40,9 +40,12 @@ function normalizeStderr(text, dest) {
 }
 
 function normalizeEvents(stdout, dest, sortExport) {
-  const normalized = normalizeText(stdout, dest)
+  const normalized = normalizeText(stdout)
   if (!normalized) return []
-  const rows = normalized.split('\n').map(line => JSON.parse(line))
+  // Normalize decoded strings: on Windows the physical path is escaped in
+  // JSON Lines, but not inside an event's diagnostic string.
+  const rows = normalized.split('\n').map(line => JSON.parse(line, (_key, value) =>
+    dest && typeof value === 'string' ? value.replaceAll(dest, '<output>') : value))
   if (sortExport) {
     for (const event of rows) if (event.type === 'end') event.failed.sort()
     // Per-file events may interleave after start; diagram-render sequence and
@@ -162,6 +165,43 @@ try {
   await parity('export:main-samples-hard-linebreaks', out => [
     fixture('main-samples'), out, ...flags, '--hard-linebreaks',
   ], 'export', { dest: true })
+  await parity('export:missing-section-fail', out => [
+    fixture('missing-sections'), out, ...flags, '--missing-section', 'fail',
+  ], 'export', { dest: true })
+  await parity('export:non-recursive-cycle', out => [
+    fixture('infinite-recursion'), out, ...flags, '--no-recursive-embeds',
+  ], 'export', { dest: true })
+  await parity('export:default-walk', out => [
+    fixture('main-samples'), out, '--progress', 'json',
+  ], 'export', { dest: true })
+  const rendered = [
+    ['diagrams', 'dot,mermaid,wavedrom,tikz', 'svg'],
+    ['diagrams-alias', 'dot,mermaid', 'svg'],
+    ['diagrams-png', 'dot,mermaid,wavedrom,tikz', 'png'],
+    ['diagrams-fail', 'dot', 'svg'],
+    ['excalidraw', 'excalidraw', 'png'],
+    ['excalidraw-fail', 'excalidraw', 'svg'],
+  ]
+  if (!wanted || rendered.some(([name]) => wanted.test('render:' + name))) {
+    const { mockTools } = await import('../test/diagram-fixture.ts')
+    const cleanup = []
+    const mocked = await mockTools({ after: callback => cleanup.push(callback) })
+    try {
+      const bins = []
+      for (const [tool, original] of mocked.paths) {
+        const path = process.platform === 'win32' ? join(mocked.dir, tool + '.cmd') : original
+        if (path !== original) await copyFile(original, path)
+        bins.push('--diagram-bin', tool + '=' + path)
+      }
+      for (const [name, engines, format] of rendered) {
+        await parity('render:' + name, out => [
+          fixture(name), out, ...flags, '--render-diagrams', engines, '--diagram-format', format, ...bins,
+        ], 'export', { dest: true })
+      }
+    } finally {
+      for (const callback of cleanup) await callback()
+    }
+  }
   console.log(JSON.stringify({ cases: count, pass: count - reports.length, differences: reports.map(item => item.case) }))
   if (!count || reports.length) process.exitCode = 1
 } finally {
