@@ -9,6 +9,7 @@ import { prepareDiagrams } from '../diagrams/index.ts'
 import { buildVaultIndex, walkVault } from '../vault/index.ts'
 import { rewriteComments } from './comments.ts'
 import { text, wrap, type Event } from './events.ts'
+import { FrontmatterDecodeError } from './frontmatter.ts'
 import { parseNoteEvents } from './note-analysis.ts'
 import { renderMarkdown } from './serializer.ts'
 import { createTransformer, errorMessage, loadNote, markdownFile, RecursionLimitError, SectionNotFoundError } from './transform.ts'
@@ -117,6 +118,7 @@ function debugError(error: FileExportError): string {
   let detail = errorMessage(cause)
   if (cause instanceof RecursionLimitError) detail = 'RecursionLimitExceeded { file_tree: ['
     + cause.paths.map(path => JSON.stringify(path)).join(', ') + '] }'
+  else if (cause instanceof FrontmatterDecodeError) detail = cause.debug()
   else if (cause instanceof SectionNotFoundError) detail = 'SectionNotFound { section: ' + JSON.stringify(cause.section)
     + ', path: ' + JSON.stringify(cause.path) + ' }'
   return 'FileExportError { path: ' + JSON.stringify(error.path) + ', source: ' + detail + ' }'

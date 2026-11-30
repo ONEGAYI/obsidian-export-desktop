@@ -6,11 +6,11 @@ import { gfm } from 'micromark-extension-gfm'
 import { math } from 'micromark-extension-math'
 import type { Code, Construct, State } from 'micromark-util-types'
 import type { Blockquote, Definition, Literal, Nodes } from 'mdast'
-import { parse as parseYaml } from 'yaml'
 import type { NoteAnalysis } from '../contracts.ts'
 import { displayWikiReference, parseWikiReference } from '../vault/references.ts'
 import { text, wrap, type Event, type Tag } from './events.ts'
 import { blockIds } from './ranges.ts'
+import { readFrontmatter } from './frontmatter.ts'
 
 interface Wiki extends Literal {
   type: 'obsidianWiki'
@@ -116,8 +116,7 @@ export interface ParsedNote {
 function splitFrontmatter(raw: string, decode = true): { body: string; offset: number; frontmatter: ReadonlyMap<unknown, unknown> } {
   const match = /^(?:\uFEFF)?---[ \t]*\r?\n([\s\S]*?)^(?:---|\.\.\.)[ \t]*(?:\r?\n|$)/m.exec(raw)
   if (!match || match.index !== 0 || !match[1] || /^[ \t]*(?:\r?\n|$)/.test(match[1])) return { body: raw, offset: 0, frontmatter: new Map() }
-  const decoded: unknown = decode ? parseYaml(match[1], { mapAsMap: true }) : new Map()
-  if (!(decoded instanceof Map)) throw new Error('invalid type: expected a YAML mapping')
+  const decoded = decode ? readFrontmatter(match[1]) : new Map()
   return { body: raw.slice(match[0].length), offset: match[0].length, frontmatter: decoded }
 }
 
