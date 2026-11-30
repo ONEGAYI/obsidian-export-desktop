@@ -90,3 +90,20 @@ test('Windows native hidden attributes apply to files and directories, below exp
     '.export-ignore', 'invisible-dir/child.md', 'retained.md', 'visible.md', '隐藏说明.md',
   ]);
 });
+test('custom ignores keep the Rust globset alternation and byte wildcard syntax', async t => {
+  const root = await fixture(t, [
+    ['.export-ignore', '{red,green}.md\nunicode?.md\n/café.md\nimages/{one,two}/**\n!images/{two}/keep.md\n'],
+    ['red.md', 'ignored'],
+    ['green.md', 'ignored'],
+    ['blue.md', 'kept'],
+    ['unicodeé.md', 'UTF-8 character uses two bytes, not matched by a single question mark'],
+    ['unicodex.md', 'ignored'],
+    ['café.md', 'ignored'],
+    ['images/one/drop.md', 'ignored'],
+    ['images/two/keep.md', 'whitelisted'],
+    ['images/three/note.md', 'kept'],
+  ]);
+  assert.deepEqual(relativeFiles(root, await vault.walkVault(root, defaults)), [
+    'blue.md', 'images/three/note.md', 'images/two/keep.md', 'unicodeé.md',
+  ]);
+});

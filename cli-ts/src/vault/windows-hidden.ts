@@ -7,9 +7,11 @@ import { createInterface } from 'node:readline';
 // actually visits. It never recurses into ignored dirs or junctions. User
 // paths are JSON on stdin, never part of the command line or script.
 const script = `
-[Console]::InputEncoding = [Text.UTF8Encoding]::new($false)
-[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
-while (($line = [Console]::ReadLine()) -ne $null) {
+$utf8 = [Text.UTF8Encoding]::new($false)
+$reader = [IO.StreamReader]::new([Console]::OpenStandardInput(), $utf8)
+$writer = [IO.StreamWriter]::new([Console]::OpenStandardOutput(), $utf8)
+$writer.AutoFlush = $true
+while (($line = $reader.ReadLine()) -ne $null) {
   $decoded = ConvertFrom-Json -InputObject $line -ErrorAction Stop
   $paths = @($decoded)
   $hidden = [Collections.Generic.List[int]]::new()
@@ -21,7 +23,7 @@ while (($line = [Console]::ReadLine()) -ne $null) {
       # Rust ignores an unavailable hidden attribute for individual entries.
     }
   }
-  [Console]::WriteLine((ConvertTo-Json -InputObject $hidden.ToArray() -Compress))
+  $writer.WriteLine((ConvertTo-Json -InputObject $hidden.ToArray() -Compress))
 }
 `;
 
