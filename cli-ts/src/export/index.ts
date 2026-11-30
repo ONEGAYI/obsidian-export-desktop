@@ -2,22 +2,18 @@
 import { copyFile, mkdir, stat, utimes, writeFile } from 'node:fs/promises'
 import type { Stats } from 'node:fs'
 import { cpus } from 'node:os'
-import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path'
+import { basename, dirname } from 'node:path'
 import { stringify as stringifyYaml } from 'yaml'
 import type { DiagramFence, DiagramSession, ExportOptions, ExportRuntime } from '../contracts.ts'
 import { prepareDiagrams } from '../diagrams/index.ts'
 import { buildVaultIndex, walkVault } from '../vault/index.ts'
+import { appendPath, pathUnder } from '../vault/paths.ts'
 import { rewriteComments } from './comments.ts'
 import { text, wrap, type Event } from './events.ts'
 import { FrontmatterDecodeError } from './frontmatter.ts'
 import { parseNoteEvents } from './note-analysis.ts'
 import { renderMarkdown } from './serializer.ts'
-import { createTransformer, errorMessage, loadNote, markdownFile, RecursionLimitError, SectionNotFoundError } from './transform.ts'
-
-function under(root: string, path: string): boolean {
-  const child = relative(root, path)
-  return child !== '..' && !child.startsWith('..' + sep) && !isAbsolute(child)
-}
+import { createTransformer, errorMessage, loadNote, markdownFile, RecursionLimitError, SectionNotFoundError, trimTrailingCurrentDirs } from './transform.ts'
 
 async function pathStat(path: string): Promise<Stats | undefined> {
   try {
@@ -143,9 +139,10 @@ export async function exportVault(options: ExportOptions, runtime: ExportRuntime
   const rootMetadata = await pathStat(root)
   if (!rootMetadata) throw missingPath(root)
   const startAt = options.startAt ?? root
-  const startMetadata = startAt === root ? rootMetadata : await pathStat(startAt)
+  const underRoot = pathUnder(root, startAt)
+  const startMetadata = underRoot?.length === 0 ? rootMetadata : await pathStat(startAt)
   if (!startMetadata) throw missingPath(startAt)
-  if (!under(root, startAt)) throw new Error("start-at path '" + startAt + "' is not under the export root '" + root + "'")
+  if (underRoot === undefined) throw new Error("start-at path '" + startAt + "' is not under the export root '" + root + "'")
 
   const files = await walkVault(root, options)
   const index = buildVaultIndex(files)
@@ -168,14 +165,22 @@ export async function exportVault(options: ExportOptions, runtime: ExportRuntime
 
   try {
     const worker = createTransformer(options, index, warn, signal, diagrams)
-    const sources = one ? [startAt] : files.filter(file => under(startAt, file))
+    const jobs: { source: string; destination: string }[] = []
+    if (one) {
+      const destination = destinationMetadata?.isDirectory()
+        ? appendPath(options.destination, basename(trimTrailingCurrentDirs(startAt))) : options.destination
+      jobs.push({ source: startAt, destination })
+    } else {
+      for (const source of files) {
+        const suffix = pathUnder(startAt, source)
+        if (suffix !== undefined) jobs.push({ source, destination: suffix.reduce(appendPath, options.destination) })
+      }
+    }
     const failures: FileExportError[] = []
-    emit({ type: 'start', total: sources.length })
+    emit({ type: 'start', total: jobs.length })
 
-    async function run(source: string): Promise<boolean> {
+    async function run(source: string, destination: string): Promise<boolean> {
       if (diagrams?.covers(source)) return false
-      const destination = one ? (destinationMetadata?.isDirectory()
-        ? join(options.destination, basename(source)) : options.destination) : join(options.destination, relative(startAt, source))
       let markdown: string | undefined
       if (markdownFile(source)) {
         const note = await loadNote(source, signal)
@@ -210,11 +215,11 @@ export async function exportVault(options: ExportOptions, runtime: ExportRuntime
     let next = 0
     let cancelled = false
     async function consume() {
-      while (next < sources.length && (!options.failFast || failures.length === 0)) {
+      while (next < jobs.length && (!options.failFast || failures.length === 0)) {
         if (signal?.aborted) { cancelled = true; break }
-        const source = sources[next++]
+        const { source, destination } = jobs[next++]
         try {
-          const written = await run(source)
+          const written = await run(source, destination)
           emit({ type: written ? 'file-done' : 'file-skipped', path: source })
         } catch (error) {
           if (signal?.aborted) { cancelled = true; break }
@@ -224,7 +229,7 @@ export async function exportVault(options: ExportOptions, runtime: ExportRuntime
         }
       }
     }
-    const concurrency = Math.min(sources.length, Math.max(1, Math.min(16, cpus().length)))
+    const concurrency = Math.min(jobs.length, Math.max(1, Math.min(16, cpus().length)))
     await Promise.all(Array.from({ length: concurrency }, consume))
     emit({ type: 'end', failed: failures.map(error => error.path) })
     if (cancelled) signal?.throwIfAborted()

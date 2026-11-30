@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join, relative } from 'node:path'
+import { join, relative, sep } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import type { ExportEvent, ExportOptions } from '../src/contracts.ts'
@@ -59,6 +59,102 @@ test('one-file export uses the full vault for resolution and a destination filen
   await exportVault(defaults(source, destination, { startAt }))
   assert.deepEqual(readFileSync(destination), readFileSync(join(expected('start-at'), 'single-file', 'Note B.md')))
   assert.deepEqual(readdirSync(directory), ['custom.md'])
+})
+
+function runRustStartAt(source: string, startAt: string, destination: string) {
+  assert.ok(oraclePath)
+  const rust = spawnSync(oraclePath, ['--hidden', '--no-git', '--progress', 'json',
+    source, destination, '--start-at', startAt], { encoding: 'utf8' })
+  assert.ifError(rust.error)
+  return {
+    status: rust.status,
+    stderr: rust.stderr,
+    events: rust.stdout.trim().split(/\r?\n/).map(line => JSON.parse(line)),
+  }
+}
+
+async function assertStartAtRejected(source: string, startAt: string, destination: string) {
+  const message = "start-at path '" + startAt + "' is not under the export root '" + source + "'"
+  if (oraclePath) {
+    const rust = runRustStartAt(source, startAt, destination)
+    assert.equal(rust.status, 1)
+    assert.equal(rust.stderr.split(/\r?\n/, 1)[0], 'Error: ' + message)
+    assert.deepEqual(rust.events, [{ type: 'schema', version: 1 }])
+  }
+  const events: ExportEvent[] = []
+  await assert.rejects(exportVault(defaults(source, destination, { startAt, hidden: true }),
+    { emit: event => events.push(event) }), { message })
+  assert.deepEqual(events, [])
+}
+
+test('start-at root containment is checked before the output: absolute vs relative', async t => {
+  const out = mkdtempSync(join(tmpdir(), 'obsidian-export-ts-start-at-root-'))
+  t.after(() => rmSync(out, { recursive: true, force: true }))
+  const destination = join(out, 'not-created')
+  const absolute = input('start-at')
+  const relativePath = relative(process.cwd(), absolute)
+  await t.test('relative root and absolute start', () => assertStartAtRejected(relativePath, absolute, destination))
+  await t.test('absolute root and relative start', () => assertStartAtRejected(absolute, relativePath, destination))
+  assert.deepEqual(readdirSync(out), [])
+})
+
+test('start-at compares path component case even on Windows', { skip: process.platform !== 'win32' }, async t => {
+  const out = mkdtempSync(join(tmpdir(), 'obsidian-export-ts-start-at-case-'))
+  t.after(() => rmSync(out, { recursive: true, force: true }))
+  await assertStartAtRejected(input('start-at'), join(input('START-AT'), 'subdir'), join(out, 'not-created'))
+})
+
+test('start-at does not collapse parent components when choosing files', async t => {
+  const destination = mkdtempSync(join(tmpdir(), 'obsidian-export-ts-start-at-parent-'))
+  t.after(() => rmSync(destination, { recursive: true, force: true }))
+  const source = input('start-at')
+  const startAt = [source, '..', 'start-at', 'subdir'].join(sep)
+  const events: ExportEvent[] = []
+  await exportVault(defaults(source, destination, { startAt, hidden: true }), { emit: event => events.push(event) })
+  assert.deepEqual(events, [{ type: 'start', total: 0 }, { type: 'end', failed: [] }])
+  assert.deepEqual(readdirSync(destination), [])
+  if (oraclePath) {
+    const rust = runRustStartAt(source, startAt, destination)
+    assert.equal(rust.status, 0, rust.stderr)
+    assert.deepEqual(rust.events.slice(1), events)
+    assert.deepEqual(readdirSync(destination), [])
+  }
+})
+
+test('start-at ignores interior and trailing dots but preserves event path spelling', async t => {
+  const destination = mkdtempSync(join(tmpdir(), 'obsidian-export-ts-start-at-dots-'))
+  t.after(() => rmSync(destination, { recursive: true, force: true }))
+  const source = '.' + sep + relative(process.cwd(), input('start-at'))
+  const startAt = [source, '.', 'subdir', '.'].join(sep)
+  const events: ExportEvent[] = []
+  await exportVault(defaults(source, destination, { startAt, hidden: true }), { emit: event => events.push(event) })
+  assert.deepEqual(fileTree(destination), fileTree(join(expected('start-at'), 'subdir')))
+  assert.deepEqual(events[0], { type: 'start', total: 2 })
+  assert.deepEqual(events.filter(event => event.type === 'file-done').map(event => event.path).sort(),
+    ['Note B.md', 'Note C.md'].map(name => [source, 'subdir', name].join(sep)))
+  assert.deepEqual(events.at(-1), { type: 'end', failed: [] })
+  if (oraclePath) {
+    const rust = runRustStartAt(source, startAt, destination)
+    assert.equal(rust.status, 0, rust.stderr)
+    assert.deepEqual(canonicalEvents(rust.events.slice(1)), canonicalEvents(events))
+  }
+})
+
+test('start-at single file uses its final normal component for output and relative links', { skip: process.platform !== 'win32' }, async t => {
+  const destination = mkdtempSync(join(tmpdir(), 'obsidian-export-ts-start-at-file-dots-'))
+  t.after(() => rmSync(destination, { recursive: true, force: true }))
+  const source = input('start-at')
+  const startAt = [source, 'subdir', 'Note B.md', '.', '.'].join(sep)
+  const events: ExportEvent[] = []
+  await exportVault(defaults(source, destination, { startAt, hidden: true }), { emit: event => events.push(event) })
+  assert.deepEqual(fileTree(destination), fileTree(join(expected('start-at'), 'single-file')))
+  assert.deepEqual(events, [{ type: 'start', total: 1 }, { type: 'file-done', path: startAt }, { type: 'end', failed: [] }])
+  if (oraclePath) {
+    const rust = runRustStartAt(source, startAt, destination)
+    assert.equal(rust.status, 0, rust.stderr)
+    assert.deepEqual(rust.events.slice(1), events)
+    assert.deepEqual(fileTree(destination), fileTree(join(expected('start-at'), 'single-file')))
+  }
 })
 
 test('missing input does not emit start or create output; recursive export closes its event stream', async t => {

@@ -1,9 +1,10 @@
 
 import { readFile } from 'node:fs/promises'
-import { dirname, extname, relative } from 'node:path'
+import { basename, dirname, extname, relative } from 'node:path'
 import type { DiagramSession, ExportOptions } from '../contracts.ts'
 import { displayWikiReference, formatAnchor, parseWikiReference, resolveWikiFile } from '../vault/index.ts'
 import type { buildVaultIndex } from '../vault/index.ts'
+import { pathUnder } from '../vault/paths.ts'
 import { text, wrap, type Event } from './events.ts'
 import { FrontmatterDecodeError } from './frontmatter.ts'
 import { aggregateInlineText, inlineText, parseAlias, parseNote, type ParsedNote } from './note-analysis.ts'
@@ -55,7 +56,22 @@ export async function loadNote(source: string, signal?: AbortSignal): Promise<Pa
 }
 
 export const errorMessage = (value: unknown): string => value instanceof Error ? value.message : String(value)
-export const markdownFile = (source: string): boolean => extname(source) === '.md'
+// Rust Path::file_name and Path::parent ignore trailing current-directory
+// components. Keep the original path for reads and for event messages.
+export function trimTrailingCurrentDirs(path: string): string {
+  while (basename(path) === '.') {
+    const parent = dirname(path)
+    if (parent === path) break
+    path = parent
+  }
+  return path
+}
+
+export const markdownFile = (source: string): boolean => extname(trimTrailingCurrentDirs(source)) === '.md'
+
+function samePath(a: string, b: string): boolean {
+  return a === b || pathUnder(a, b)?.length === 0
+}
 
 function displayEvents(reference: Reference): Event[] {
   return reference.label ? parseAlias(reference.label) : [text(displayWikiReference(reference))]
@@ -79,7 +95,7 @@ function encodeDestination(path: string): string {
 function linkEvents(target: string, reference: Reference, files: readonly string[], image = false): Event[] {
   // An embed can be nested many levels deep. Its links still belong to the
   // outermost source note's location, not to the note that supplied the text.
-  let url = encodeDestination(relative(dirname(files[0]), target).replaceAll('\\', '/'))
+  let url = encodeDestination(relative(dirname(trimTrailingCurrentDirs(files[0])), target).replaceAll('\\', '/'))
   if (reference.section) url += '#' + formatAnchor(reference.section)
   return wrap({ kind: image ? 'image' : 'link', url }, displayEvents(reference))
 }
@@ -94,7 +110,7 @@ export function createTransformer(settings: ExportOptions, index: VaultIndex, wa
   const at = (files: readonly string[]) => files[files.length - 1]
 
   function lookup(file: string, source: string): string | undefined {
-    const result = resolveWikiFile(index, source, file)
+    const result = resolveWikiFile(index, trimTrailingCurrentDirs(source), file)
     return result.type === 'found' ? result.path : undefined
   }
 
@@ -149,7 +165,7 @@ export function createTransformer(settings: ExportOptions, index: VaultIndex, wa
   async function sameFile(reference: Reference, original: readonly Event[], files: readonly string[]): Promise<Event[]> {
     if (!reference.section) return link(reference, files)
     const current = at(files)
-    if (settings.noRecursiveEmbeds || files.filter(file => file === current).length > 1) {
+    if (settings.noRecursiveEmbeds || files.filter(file => samePath(file, current)).length > 1) {
       return [text('→ '), ...link(reference, files)]
     }
     const tree = [...files, current]
@@ -179,7 +195,7 @@ export function createTransformer(settings: ExportOptions, index: VaultIndex, wa
 
     const tree = [...files, target]
     limit(tree)
-    if (settings.noRecursiveEmbeds && files.includes(target)) return [text('→ '), ...link(reference, tree)]
+    if (settings.noRecursiveEmbeds && files.some(file => samePath(file, target))) return [text('→ '), ...link(reference, tree)]
     const drawing = embedDrawing(target, reference, tree)
     if (drawing) return drawing
     if (markdownFile(target)) {
