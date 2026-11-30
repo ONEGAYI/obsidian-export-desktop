@@ -56,6 +56,52 @@ test('diagram prescan resolves only actual in-scope fences before any conversion
   assert.deepEqual(await readdir(dest), [])
 })
 
+test('a start-at with a parent component does not match a normalized vault path', async (t) => {
+  const mock = await mockTools(t)
+  const vault = join(mock.dir, 'vault')
+  const sub = join(vault, 'sub')
+  const dest = join(mock.dir, 'out')
+  await mkdir(sub, { recursive: true })
+  await mkdir(dest)
+  const note = join(sub, 'note.md')
+  const drawing = join(sub, 'legacy.excalidraw')
+  await writeFile(note, 'diagram note')
+  await writeFile(drawing, '{"elements":[]}')
+  const scanned: string[] = []
+  const events: ExportEvent[] = []
+  const options: DiagramOptions = {
+    files: [note, drawing],
+    // Both spellings open the same directory, but the Rust walker preserves components.
+    startAt: `${vault}/../vault/sub`,
+    destination: dest,
+    renderers: ['dot'],
+    format: 'svg',
+    bins: new Map([['dot', join(mock.dir, 'absent')]]),
+    scanFences(file) {
+      scanned.push(file)
+      return [{ info: 'dot', source: 'digraph {}' }]
+    },
+    emit: event => events.push(event),
+    warn: () => {},
+  }
+  await t.test('the DOT tool is not required', async () => {
+    const session = await prepareDiagrams(options)
+    await session.close()
+    assert.deepEqual(scanned, [])
+  })
+  await t.test('the drawing is not converted', async () => {
+    const session = await prepareDiagrams({
+      ...options, files: [drawing], renderers: ['excalidraw'], bins: mock.paths,
+    })
+    await session.close()
+    assert.deepEqual(await readdir(dest), [])
+    assert.deepEqual(events, [])
+    assert.equal(session.covers(drawing), false)
+    assert.deepEqual(session.drawing(drawing), { kind: 'out-of-scope' })
+    await assert.rejects(access(mock.calls), { code: 'ENOENT' })
+  })
+})
+
 test('aliases, progress, PNG-to-SVG fallback, cache hits and stale debris keep the Rust behaviour', async (t) => {
   const mock = await mockTools(t)
   const note = join(mock.dir, '笔记 (1).md')

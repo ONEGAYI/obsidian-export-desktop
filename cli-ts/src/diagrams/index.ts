@@ -1,7 +1,8 @@
 import { readFileSync } from 'node:fs'
 import { copyFile, lstat, mkdir, readFile, readdir, rename, stat, unlink } from 'node:fs/promises'
-import { basename, dirname, extname, isAbsolute, join, normalize, relative, sep } from 'node:path'
+import { basename, dirname, extname, join, normalize } from 'node:path'
 import type { DiagramFence, DiagramFormat, DiagramOptions, DiagramRenderer, DiagramSession } from '../contracts.ts'
+import { pathUnder } from '../vault/paths.ts'
 import { assetFilename, imageUrl } from './assets.ts'
 import { extractScene, isExcalidrawPath, markdownHasExcalidrawFrontmatter } from './excalidraw.ts'
 import { percentCmdScripts, renderWithTool, resolveTools, withRenderTemp, type Toolset } from './tools.ts'
@@ -16,11 +17,6 @@ function decode(bytes: Uint8Array): string {
   } catch (error) {
     throw new Error('stream did not contain valid UTF-8', { cause: error })
   }
-}
-
-function inScope(startAt: string, file: string): boolean {
-  const suffix = relative(startAt, file)
-  return suffix !== '..' && !suffix.startsWith('..' + sep) && !isAbsolute(suffix)
 }
 
 function extension(file: string, format: DiagramFormat): string {
@@ -56,7 +52,7 @@ async function sweepStaleAssets(directory: string) {
 async function writeDrawing(
   file: string,
   destination: string,
-  startAt: string,
+  suffix: readonly string[],
   format: DiagramFormat,
   tools: Toolset,
   signal?: AbortSignal,
@@ -68,9 +64,8 @@ async function writeDrawing(
   await withRenderTemp(async directory => {
     const rendered = join(directory, `drawing-out.${format}`)
     await renderWithTool('excalidraw', scene, format, tools, rendered, signal)
-    const suffix = relative(startAt, file)
-    const position = suffix
-      ? join(destination, suffix)
+    const position = suffix.length > 0
+      ? join(destination, ...suffix)
       : join(await stat(destination).then(info => info.isDirectory(), () => false) ? destination : dirname(destination), basename(file))
     const target = extension(position, format)
     try {
@@ -95,7 +90,8 @@ export async function prepareDiagrams(input: DiagramOptions): Promise<DiagramSes
   signal?.throwIfAborted()
   const enabled = new Set(input.renderers)
   const excalidraw = enabled.has('excalidraw')
-  const scoped = input.files.filter(file => inScope(startAt, file))
+  // The walk keeps literal parent components, so compare its spelling, not an absolute path.
+  const scoped = input.files.filter(file => pathUnder(startAt, file) !== undefined)
   const drawingSources = excalidraw ? scoped.filter(isExcalidrawPath) : []
   const needed = new Set<DiagramRenderer>()
   let total = 0
@@ -142,7 +138,8 @@ export async function prepareDiagrams(input: DiagramOptions): Promise<DiagramSes
       covered.add(normalize(name))
     }
     try {
-      await writeDrawing(file, destination, startAt, input.format, tools, signal)
+      // Every drawing comes from the scoped walk (whether matched by name or by frontmatter).
+      await writeDrawing(file, destination, pathUnder(startAt, file)!, input.format, tools, signal)
       drawings.set(key, { kind: 'converted', assetPath: extension(file, input.format) })
     } catch (error) {
       signal?.throwIfAborted()
