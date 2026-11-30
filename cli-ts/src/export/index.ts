@@ -25,6 +25,16 @@ async function pathStat(path: string): Promise<Stats | undefined> {
   }
 }
 
+const nanosPerSecond = 1_000_000_000n
+function timestampSeconds(nanos: bigint): string {
+  const magnitude = nanos < 0n ? -nanos : nanos
+  const sign = nanos < 0n ? '-' : ''
+  const fraction = (magnitude % nanosPerSecond).toString().padStart(9, '0')
+  // A decimal string reaches utimes without a Date's millisecond rounding
+  // or the special treatment of a negative number as the current time.
+  return sign + (magnitude / nanosPerSecond) + '.' + fraction
+}
+
 const missingPath = (path: string) => new Error('No such file or directory: ' + path)
 
 function tagSkipped(frontmatter: ReadonlyMap<unknown, unknown>, options: ExportOptions): boolean {
@@ -194,15 +204,15 @@ export async function exportVault(options: ExportOptions, runtime: ExportRuntime
       }
       await writeAsset(source, destination, markdown, signal)
       if (options.preserveMtime) {
-        let time: Stats
+        let sourceMtime: bigint
         try {
-          time = await stat(source)
+          sourceMtime = (await stat(source, { bigint: true })).mtimeNs
         } catch (error) {
           throw new Error("Failed to read the mtime of '" + source + "': " + errorMessage(error), { cause: error })
         }
         try {
-          const { atime } = await stat(destination)
-          await utimes(destination, atime, time.mtime)
+          const { atimeNs, mtimeNs } = await stat(destination, { bigint: true })
+          if (mtimeNs !== sourceMtime) await utimes(destination, timestampSeconds(atimeNs), timestampSeconds(sourceMtime))
         } catch (error) {
           throw new Error("Failed to set the mtime of '" + destination + "': " + errorMessage(error), { cause: error })
         }
