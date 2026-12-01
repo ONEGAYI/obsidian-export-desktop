@@ -2,6 +2,20 @@
 
 <!-- towncrier release notes start -->
 
+## [26.12.1](https://github.com/ONEGAYI/obsidian-export-desktop/tree/v26.12.1) - 2026-12-01
+
+本版修复导出时图片与附件的相对路径，并允许集成 TypeScript 引擎的工具复用自己的双链解析规则。桌面端和 CLI 的运行要求不变。
+
+### New Features
+
+- TypeScript 库可接入宿主的双链解析规则，让普通双链和嵌入使用同一份已筛选的文件清单。桌面和 CLI 保留原有匹配顺序。
+
+### Fixes
+
+- 展开其他目录中的笔记时，普通 Markdown 链接和图片仍指向原文件；保留链接编码、参数和页内片段，不改动外部链接。
+- 相对附件嵌入沿用第一次解析的目标，`./` 和 `../` 不再选错图片或把附件降级为文字。
+
+
 ## [26.12.0](https://github.com/ONEGAYI/obsidian-export-desktop/tree/v26.12.0) - 2026-12-01
 
 本版将独立 CLI 与桌面边车迁移到同一套 TypeScript 引擎。桌面继续以独立进程运行边车，桌面安装包和两版独立 CLI 均改用系统 Node.js。
@@ -1272,6 +1286,7 @@ notable new feature.
 * Public release. [Nick Groenen]
 
 <!-- 变更链接 -->
+[26.12.1]: https://github.com/ONEGAYI/obsidian-export-desktop/compare/v26.12.0...v26.12.1
 [26.12.0]: https://github.com/ONEGAYI/obsidian-export-desktop/compare/v26.11.0...v26.12.0
 [26.11.0]: https://github.com/ONEGAYI/obsidian-export-desktop/compare/v26.10.1...v26.11.0
 [26.10.1]: https://github.com/ONEGAYI/obsidian-export-desktop/compare/v26.10.0...v26.10.1
