@@ -1,6 +1,6 @@
 
 import {
-  Document, isAlias, isCollection, isMap, isPair, isScalar, isSeq,
+  Document, isAlias, isCollection, isMap, isNode, isPair, isScalar, isSeq,
   LineCounter, Pair, parseDocument, Scalar, YAMLMap, YAMLSeq, type Alias, type Node,
 } from 'yaml'
 
@@ -115,12 +115,20 @@ function scalarValue(node: Scalar): ScalarValue | undefined {
   }
 }
 
-function equalKeys(a: Node, b: Node): boolean {
+// Compare decoded values, not their YAML spelling. Maps are unordered
+// as values, but sequences and scalar types are significant.
+function equalValues(a: unknown, b: unknown): boolean {
   if (a === b) return true
-  if (!isScalar(a) || !isScalar(b) || localTag(a.tag) !== localTag(b.tag)) return false
-  const left = scalarValue(a)
-  const right = scalarValue(b)
-  return left !== undefined && (left === right || Number.isNaN(left) && Number.isNaN(right))
+  if (isScalar(a) && isScalar(b)) {
+    return a.tag === b.tag && (a.value === b.value || Number.isNaN(a.value) && Number.isNaN(b.value))
+  }
+  if (isSeq(a) && isSeq(b)) {
+    return a.tag === b.tag && a.items.length === b.items.length
+      && a.items.every((item, index) => equalValues(item, b.items[index]))
+  }
+  return isMap(a) && isMap(b) && a.tag === b.tag && a.items.length === b.items.length
+    && a.items.every(pair => b.items.some(other =>
+      equalValues(pair.key, other.key) && equalValues(pair.value, other.value)))
 }
 
 function floatText(value: number): string {
@@ -161,7 +169,7 @@ function tagsOf(map: YAMLMap): readonly string[] | null {
 export function readFrontmatter(raw: string): Frontmatter {
   const lines = new LineCounter()
   const document = parseDocument(raw, {
-    schema: 'failsafe', resolveKnownTags: false, uniqueKeys: equalKeys,
+    schema: 'failsafe', resolveKnownTags: false, uniqueKeys: false,
     lineCounter: lines, prettyErrors: false,
   })
   const problem = document.errors[0]
@@ -189,8 +197,13 @@ export function readFrontmatter(raw: string): Frontmatter {
     }
     throw new FrontmatterSyntaxError({ problem: problem.message, at })
   }
-  if (!isMap(document.contents)) {
-    const node = document.contents
+  const node = document.contents
+  // Rust accepts an empty document or an implicit empty scalar as an
+  // empty mapping, but not an explicit null or a quoted empty string.
+  if (!node || isScalar(node) && node.type === Scalar.PLAIN && node.source === '') {
+    return { empty: true, tags: [], yaml: () => '{}\n' }
+  }
+  if (!isMap(node)) {
     let kind = 'unit'
     if (isSeq(node)) kind = 'sequence'
     else if (isScalar(node)) {
@@ -237,8 +250,18 @@ export function readFrontmatter(raw: string): Frontmatter {
 
     let copy: Scalar | YAMLMap | YAMLSeq
     if (isMap(node)) {
-      copy = new YAMLMap(output.schema)
-      copy.items = node.items.map(pair => new Pair(copyNode(pair.key), copyNode(pair.value)))
+      const map = new YAMLMap(output.schema)
+      for (const pair of node.items) {
+        const key = copyNode(pair.key)
+        if (map.items.some(entry => equalValues(entry.key, key))) {
+          throw new FrontmatterSyntaxError({
+            problem: 'Map keys must be unique',
+            at: mark((isNode(pair.key) ? pair.key.range?.[0] : node.range?.[0]) ?? 0),
+          })
+        }
+        map.items.push(new Pair(key, copyNode(pair.value)))
+      }
+      copy = map
     } else if (isSeq(node)) {
       copy = new YAMLSeq(output.schema)
       copy.items = node.items.map(copyNode)
@@ -265,7 +288,7 @@ export function readFrontmatter(raw: string): Frontmatter {
     return copy
   }
 
-  const contents = copyNode(document.contents) as YAMLMap
+  const contents = copyNode(node) as YAMLMap
   contents.tag = undefined // The root is deserialized as a mapping, not as a tagged value.
   output.contents = contents
   return {
