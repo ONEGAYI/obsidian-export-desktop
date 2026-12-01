@@ -100,16 +100,44 @@ function parseMarkdown(body: string): {
   markdownLinks: NoteAnalysis['markdownLinks']
   rawFrontmatter: string
 } {
-  const tree = fromMarkdown(body, markdownOptions)
+  let tree = fromMarkdown(body, markdownOptions)
   const definitions = new Map<string, Definition>()
+  const emptyTasks = new Map<number, boolean>()
   let rawFrontmatter = ''
   const markdownLinks: { destination: string; image: boolean; offset: number }[] = []
   const sourceOf = (node: Nodes) => body.slice(nodeOffset(node), nodeOffset(node, 'end'))
-  function collectDefinitions(node: Nodes) {
+  function collectNodes(node: Nodes, maskOffsets?: number[]) {
     if (isDefinition(node) && !definitions.has(node.identifier)) definitions.set(node.identifier, node)
-    for (const child of childNodes(node)) collectDefinitions(child)
+    if (maskOffsets && node.type === 'listItem' && node.checked == null) {
+      const [first, next] = node.children
+      if (first?.position && next?.position && next.position.start.line > first.position.end.line + 1) {
+        const checked = emptyTaskMarker(first)
+        if (checked !== undefined) {
+          emptyTasks.set(nodeOffset(node), checked)
+          maskOffsets.push(nodeOffset(first))
+        }
+      }
+    }
+    for (const child of childNodes(node)) collectNodes(child, maskOffsets)
   }
-  collectDefinitions(tree)
+  const maskOffsets: number[] = []
+  collectNodes(tree, maskOffsets)
+  if (maskOffsets.length) {
+    // Pulldown parses a marker-only task as an empty list item. Mask only
+    // those parsed markers with content after a blank line and let the block
+    // parser place that content again. Equal-length whitespace keeps every
+    // source offset intact; the checkbox is emitted from emptyTasks.
+    let start = 0
+    const chunks = maskOffsets.sort((a, b) => a - b).map(offset => {
+      const chunk = body.slice(start, offset) + '   '
+      start = offset + 3
+      return chunk
+    })
+    chunks.push(body.slice(start))
+    tree = fromMarkdown(chunks.join(''), markdownOptions)
+    definitions.clear()
+    collectNodes(tree)
+  }
 
   function quote(node: Blockquote): Event[] {
     const first = node.children[0]
@@ -172,7 +200,7 @@ function parseMarkdown(body: string): {
         const items = node.children.flatMap(item => {
           const parts: Event[] = []
           const emptyTask = item.checked == null ? emptyTaskMarker(item.children[0]) : undefined
-          const checked = item.checked ?? emptyTask
+          const checked = item.checked ?? emptyTasks.get(nodeOffset(item)) ?? emptyTask
           if (checked !== undefined) parts.push({ type: 'task', checked })
           for (const child of item.children.slice(emptyTask === undefined ? 0 : 1)) {
             const events = child.type === 'paragraph'

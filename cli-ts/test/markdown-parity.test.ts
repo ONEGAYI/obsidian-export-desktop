@@ -105,6 +105,19 @@ const exportsByRule = {
     ['- [ ]', '* \\[ \\]\n'],
     ['- [ ]  ', '* [ ] \n'],
   ],
+  'a blank line after an empty task can end the list item': [
+    ['- [ ] \n\n  [letters](url)\n', '* [ ] \n\n[letters](url)\n'],
+    ['- [x]\n\n  * child\n', '* [x] \n\n* child\n'],
+    ['1. [ ]\n\n   continuation\n', '1. [ ] \n\ncontinuation\n'],
+    ['> - [ ]\n> \n>   continuation\n', '\n > \n > * [ ] \n > \n > continuation\n'],
+    ['- [ ]\n\n  continuation\n\n- next\n', '* [ ] \n\ncontinuation\n\n* next\n'],
+    ['- [ ] \n\n  paragraph\n- next\n', '* [ ] \n\nparagraph\n\n* next\n'],
+    ['- [ ]\n  - child\n', '* [ ] \n  * child\n'],
+    ['- [ ] body\n\n  paragraph\n', '* [ ] body\n  \n  paragraph\n'],
+    ['- [ ]\n\n    code\n', '* [ ] \n\n    code\n    \n'],
+    ['- [ ] \n\n  para\n\n  - sub\n', '* [ ] \n\npara\n\n* sub\n'],
+    ['- [ ] \n\n  [x]: url\n\n  [x]\n', '* [ ] \n\n[x]\n\n[x]: url\n'],
+  ],
 }
 
 for (const [rule, examples] of Object.entries(exportsByRule)) {
@@ -114,6 +127,14 @@ for (const [rule, examples] of Object.entries(exportsByRule)) {
     }
   })
 }
+
+test('a link after an empty task keeps its source line after normalization', async t => {
+  const markdown = '- [ ] \n\n  [letters](url)\n'
+  await matchesReports(t, markdown, [['markdown-link', 'url', 'missing-file']])
+  const { source } = await fixture(t, markdown)
+  const result = await checkVault({ ...traversal, source })
+  assert.equal(result.reports[0]?.line, 3)
+})
 
 test('link checks recognize the same escaped wiki delimiters as export', async t => {
   const input = '[\\[literal]]\n\\[\\[literal]]\n![\\[literal]]\n\\[[live]]\n[[ending]\\]\n[[other\\]]\n[[a\\]b]]\n'
