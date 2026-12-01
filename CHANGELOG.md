@@ -2,6 +2,27 @@
 
 <!-- towncrier release notes start -->
 
+## [26.12.0](https://github.com/ONEGAYI/obsidian-export-desktop/tree/v26.12.0) - 2026-12-01
+
+本版将独立 CLI 与桌面边车迁移到同一套 TypeScript 引擎。桌面继续以独立进程运行边车，桌面安装包和两版独立 CLI 均改用系统 Node.js。
+
+### New Features
+
+- 共享引擎提供 `exportVault` 和 `checkVault`。其他工具可从源码构建后直接导入，无需启动 CLI。 ([迁移实现](https://github.com/ONEGAYI/obsidian-export-desktop/commit/67348558e054cecfe141f4976b06f4f618a275a8))
+
+### Changes
+
+- 完整版和精简版继续提供导出、链接检查和 JSON 事件；只有完整版可以检查并下载更新。桌面安装包附带完整版脚本，无需另下 CLI。
+
+### Backwards-incompatible Changes
+
+- 桌面和 CLI 都需要 `PATH` 中的 Node.js 24.x LTS，安装包和压缩包均不附带运行时。独立 CLI 改为解压后运行启动器，不再提供旧的一键安装脚本。
+
+> **升级前**：确认 `node --version` 显示 `v24.x.x`。旧 CLI 用户请完整解包，让启动器和脚本留在同一目录，并把旧的可执行文件移出 `PATH`。
+
+> **时间戳兼容**：在 Windows 上需要精确保留 NTFS 100 ns 刻度或 1970 年前修改时间时，可继续从源码构建和使用 Rust CLI。
+
+
 ## [26.11.0](https://github.com/ONEGAYI/obsidian-export-desktop/tree/v26.11.0) - 2026-11-30
 
 本版首次同时提供完整版和精简版 CLI，并缩小独立 CLI、桌面边车和 Windows 下载包。精简版不带更新功能，导出和链接检查保持不变。
@@ -1251,6 +1272,7 @@ notable new feature.
 * Public release. [Nick Groenen]
 
 <!-- 变更链接 -->
+[26.12.0]: https://github.com/ONEGAYI/obsidian-export-desktop/compare/v26.11.0...v26.12.0
 [26.11.0]: https://github.com/ONEGAYI/obsidian-export-desktop/compare/v26.10.1...v26.11.0
 [26.10.1]: https://github.com/ONEGAYI/obsidian-export-desktop/compare/v26.10.0...v26.10.1
 [26.10.0]: https://github.com/ONEGAYI/obsidian-export-desktop/compare/v26.9.3...v26.10.0
