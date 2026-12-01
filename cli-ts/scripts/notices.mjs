@@ -1,5 +1,5 @@
 import { readFile, readdir, writeFile } from 'node:fs/promises'
-import { dirname, join, resolve } from 'node:path'
+import { join, resolve } from 'node:path'
 
 async function bundledLicenses(root, inputs) {
   const packages = new Set()
@@ -22,33 +22,7 @@ async function bundledLicenses(root, inputs) {
   return texts
 }
 
-async function runtimeLicense(root) {
-  const version = process.versions.node
-  // The official node archive has LICENSE next to its binary on Windows,
-  // or one level above bin/ on Unix. Tool managers may omit it.
-  const node = dirname(process.execPath)
-  const cache = join(root, 'out', 'LICENSE.node-v' + version + '.txt')
-  for (const path of [cache, join(node, 'LICENSE'), join(node, '..', 'LICENSE')]) {
-    try {
-      const text = await readFile(path, 'utf8')
-      if (text.includes('Node.js is licensed for use as follows')) return text
-    } catch (error) {
-      if (error.code !== 'ENOENT') throw error
-    }
-  }
-  const url = 'https://raw.githubusercontent.com/nodejs/node/v' + version + '/LICENSE'
-  const response = await fetch(url, { signal: AbortSignal.timeout(30_000) })
-  if (!response.ok) throw new Error('Could not get Node runtime LICENSE: HTTP ' + response.status)
-  const text = await response.text()
-  if (!text.includes('Node.js is licensed for use as follows')) throw new Error('Unexpected Node runtime LICENSE')
-  await writeFile(cache, text)
-  return text
-}
-
 export async function writeNotices(root, out, inputs) {
-  const texts = [
-    'Node.js v' + process.versions.node + '\n\n' + (await runtimeLicense(root)).trimEnd(),
-    ...await bundledLicenses(root, inputs),
-  ]
+  const texts = await bundledLicenses(root, inputs)
   await writeFile(join(out, 'THIRD_PARTY_NOTICES.txt'), texts.join('\n\n---\n\n') + '\n')
 }

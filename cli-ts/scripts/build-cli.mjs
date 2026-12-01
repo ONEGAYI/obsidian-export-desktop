@@ -2,20 +2,25 @@ import { mkdir, readFile, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { build } from 'esbuild'
-import { packStandalone } from './standalone.mjs'
 import { writeNotices } from './notices.mjs'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
-const args = process.argv.slice(2)
-const binary = args[0] === '--binary'
-if (binary) args.shift()
-const selection = args.shift() ?? 'all'
-if (args.length || !['full', 'lite', 'all'].includes(selection)) {
-  console.error('Usage: node cli-ts/scripts/build-cli.mjs [--binary] [full|lite|all]')
+const selection = process.argv[2] ?? 'all'
+if (process.argv.length > 3 || !['full', 'lite', 'all'].includes(selection)) {
+  console.error('Usage: node cli-ts/scripts/build-cli.mjs [full|lite|all]')
   process.exitCode = 2
 } else {
   const { version } = JSON.parse(await readFile(join(root, 'package.json'), 'utf8'))
-  const triple = hostTriple()
+  const nodeMajor = (await readFile(join(root, '.node-version'), 'utf8')).trim()
+  if (!/^\d+$/.test(nodeMajor)) throw new Error('expected a Node major version in .node-version')
+  const versionPattern = '^v' + nodeMajor + '\\.\\d+\\.\\d+$'
+  const runtimeCheck = [
+    'if (!new RegExp(' + JSON.stringify(versionPattern) + ').test(process.version)) {',
+    '  console.error("Error: obsidian-export requires Node.js ' + nodeMajor + '.x LTS; found " + process.version +',
+    '    " (" + process.execPath + "). Put Node.js ' + nodeMajor + '.x LTS on PATH and retry.");',
+    '  process.exit(1);',
+    '}',
+  ].join('\n')
   for (const flavor of selection === 'all' ? ['full', 'lite'] : [selection]) {
     const out = join(root, 'out', flavor)
     await mkdir(out, { recursive: true })
@@ -31,9 +36,9 @@ if (args.length || !['full', 'lite', 'all'].includes(selection)) {
       legalComments: 'eof',
       logLevel: 'warning',
       metafile: true,
+      banner: { js: runtimeCheck },
       define: {
         OBSIDIAN_EXPORT_BUILD_VERSION: JSON.stringify(version),
-        OBSIDIAN_EXPORT_BUILD_TARGET: JSON.stringify(triple),
       },
     })
     if (flavor === 'lite') {
@@ -42,24 +47,7 @@ if (args.length || !['full', 'lite', 'all'].includes(selection)) {
         throw new Error('Lite build contains the updater or proxy dependencies')
       }
     }
-    const candidate = binary ? join(out, 'obsidian-export' + (process.platform === 'win32' ? '.exe' : '')) : script
-    if (binary) {
-      await writeNotices(root, out, result.metafile.inputs)
-      await packStandalone(script, candidate)
-    }
-    console.log(flavor + ' ' + triple + ': ' + candidate + ' (' + (await stat(candidate)).size + ' bytes)')
+    await writeNotices(root, out, result.metafile.inputs)
+    console.log(flavor + ': ' + script + ' (' + (await stat(script)).size + ' bytes)')
   }
-}
-
-function hostTriple() {
-  if (process.platform === 'win32') {
-    return process.arch === 'arm64' ? 'aarch64-pc-windows-msvc' : 'x86_64-pc-windows-msvc'
-  }
-  if (process.platform === 'darwin') return process.arch === 'arm64' ? 'aarch64-apple-darwin' : 'x86_64-apple-darwin'
-  if (process.platform === 'linux' && ['x64', 'arm64'].includes(process.arch)) {
-    const arch = process.arch === 'arm64' ? 'aarch64' : 'x86_64'
-    const libc = process.report.getReport().header.glibcVersionRuntime ? 'gnu' : 'musl'
-    return arch + '-unknown-linux-' + libc
-  }
-  return 'unsupported'
 }

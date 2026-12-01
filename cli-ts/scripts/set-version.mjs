@@ -5,14 +5,11 @@ if (!/^\d+\.\d+\.\d+$/.test(version ?? '')) {
   throw new Error('expected an x.y.z CLI version')
 }
 
-const paths = ['package.json', 'package-lock.json', 'dist.toml'].map(file => new URL('../' + file, import.meta.url))
-const [pkgRaw, lockRaw, distRaw] = await Promise.all(paths.map(path => readFile(path, 'utf8')))
-const pkg = JSON.parse(pkgRaw), lock = JSON.parse(lockRaw)
-const match = /^version = "([^"]+)"$/m.exec(distRaw)
-if (!match || match[1] !== pkg.version || lock.version !== pkg.version || lock.packages[''].version !== pkg.version) {
-  throw new Error('CLI package, lock and dist versions disagree; repair them before bumping')
+const paths = ['package.json', 'package-lock.json'].map(file => new URL('../' + file, import.meta.url))
+const [pkg, lock] = await Promise.all(paths.map(async path => JSON.parse(await readFile(path, 'utf8'))))
+if (lock.version !== pkg.version || lock.packages[''].version !== pkg.version) {
+  throw new Error('CLI package and lock versions disagree; repair them before bumping')
 }
 pkg.version = lock.version = lock.packages[''].version = version
 const json = value => JSON.stringify(value, null, 2) + '\n'
-const files = [json(pkg), json(lock), distRaw.replace(match[0], 'version = "' + version + '"')]
-for (let i = 0; i < paths.length; i++) await writeFile(paths[i], files[i])
+await Promise.all([pkg, lock].map((value, i) => writeFile(paths[i], json(value))))
