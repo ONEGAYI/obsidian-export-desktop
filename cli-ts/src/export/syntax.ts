@@ -147,10 +147,41 @@ const wiki: Construct = {
     }
     function escaped(code: Code): State | undefined {
       if (code === null || LF(code)) return nok(code)
-      // Escaped right brackets are also wiki delimiters when paired;
-      // a lone escaped bracket stays in the verbatim reference body.
-      if (code === 93) return effects.attempt(wikiEnd, finish, ordinary)(code)
+      if (code === 93) return effects.attempt(wikiEnd, finish, escapedBracket)(code)
       return ordinary(code)
+    }
+    function escapedBracket(code: Code): State | undefined {
+      nonempty = true
+      effects.consume(code)
+      return afterEscapedBracket
+    }
+    function afterEscapedBracket(code: Code): State | undefined {
+      // Pulldown emits an isolated ']' when the next inline construct
+      // interrupts the text run. Without the paired close above, that
+      // event ends the wiki candidate, even for unmatched emphasis runs.
+      if (code === 42 || code === 95 || code === 96 || code === 36 || code === 91) return nok(code)
+      if (code === 33) {
+        effects.consume(code)
+        return next => next === 91 ? nok(next) : body(next)
+      }
+      if (code === 60) {
+        effects.consume(code)
+        return next => next === 92 ? body(next) : nok(next)
+      }
+      if (code === 126) {
+        effects.consume(code)
+        return secondTilde
+      }
+      return body(code)
+    }
+    function secondTilde(code: Code): State | undefined {
+      if (code !== 126) return nok(code)
+      effects.consume(code)
+      return thirdTilde
+    }
+    function thirdTilde(code: Code): State | undefined {
+      // Runs longer than two are plain text, not strikethrough tokens.
+      return code === 126 ? body(code) : nok(code)
     }
     function finish(code: Code): State | undefined {
       if (!nonempty) return nok(code)

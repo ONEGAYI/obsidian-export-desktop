@@ -100,28 +100,81 @@ function parseMarkdown(body: string): {
   markdownLinks: NoteAnalysis['markdownLinks']
   rawFrontmatter: string
 } {
-  const tree = fromMarkdown(body, markdownOptions)
+  let tree = fromMarkdown(body, markdownOptions)
   const definitions = new Map<string, Definition>()
+  const emptyTasks = new Map<number, boolean>()
+  const headingAlerts = new Map<number, NonNullable<Tag['alert']>>()
   let rawFrontmatter = ''
   const markdownLinks: { destination: string; image: boolean; offset: number }[] = []
   const sourceOf = (node: Nodes) => body.slice(nodeOffset(node), nodeOffset(node, 'end'))
-  function collectDefinitions(node: Nodes) {
-    if (isDefinition(node) && !definitions.has(node.identifier)) definitions.set(node.identifier, node)
-    for (const child of childNodes(node)) collectDefinitions(child)
+  type Mask = [offset: number, width: number]
+  function leadingAlert(node: Blockquote, first: Nodes) {
+    if (node.position?.start.line !== first.position?.start.line) return
+    const match = alertPattern.exec(sourceOf(first))
+    if (match) {
+      return {
+        kind: match[1].toUpperCase() as NonNullable<Tag['alert']>,
+        width: match[1].length + 3,
+        end: nodeOffset(first) + match[0].length,
+      }
+    }
   }
-  collectDefinitions(tree)
+
+  function collectNodes(node: Nodes, masks?: Mask[]) {
+    if (isDefinition(node) && !definitions.has(node.identifier)) definitions.set(node.identifier, node)
+    if (masks && node.type === 'listItem' && node.checked == null) {
+      const [first, next] = node.children
+      if (first?.position && next?.position && next.position.start.line > first.position.end.line + 1) {
+        const checked = emptyTaskMarker(first)
+        if (checked !== undefined) {
+          emptyTasks.set(nodeOffset(node), checked)
+          masks.push([nodeOffset(first), 3])
+        }
+      }
+    }
+    if (masks && node.type === 'blockquote') {
+      const first = node.children[0]
+      if (first?.type === 'heading') {
+        const alert = leadingAlert(node, first)
+        if (alert) {
+          headingAlerts.set(nodeOffset(node), alert.kind)
+          masks.push([nodeOffset(first), alert.width])
+        }
+      }
+    }
+    for (const child of childNodes(node)) collectNodes(child, masks)
+  }
+  const masks: Mask[] = []
+  collectNodes(tree, masks)
+  if (masks.length) {
+    // Pulldown treats a marker-only task as an empty list item and a
+    // callout marker as a separate line, not part of a Setext heading.
+    // Let the block parser place the body again. Equal-length whitespace
+    // keeps source offsets intact; emission restores the masked markers.
+    let start = 0
+    const chunks = masks.sort(([a], [b]) => a - b).map(([offset, width]) => {
+      const chunk = body.slice(start, offset) + ' '.repeat(width)
+      start = offset + width
+      return chunk
+    })
+    chunks.push(body.slice(start))
+    tree = fromMarkdown(chunks.join(''), markdownOptions)
+    definitions.clear()
+    collectNodes(tree)
+  }
 
   function quote(node: Blockquote): Event[] {
+    const restored = headingAlerts.get(nodeOffset(node))
+    if (restored) return wrap({ kind: 'quote', alert: restored }, emitAll(node))
     const first = node.children[0]
     if (!first || first.type !== 'paragraph') return wrap({ kind: 'quote' }, emitAll(node))
-    const source = sourceOf(first)
-    const alert = alertPattern.exec(source)
+    const alert = leadingAlert(node, first)
     if (!alert) return wrap({ kind: 'quote' }, emitAll(node))
-    const tag: Tag = { kind: 'quote', alert: alert[1].toUpperCase() as Tag['alert'] }
+    const tag: Tag = { kind: 'quote', alert: alert.kind }
     // For a recognized GFM alert the marker line belongs to the container,
     // not to its first paragraph. The AST retains it as ordinary inline text.
     const initial: Event[] = []
-    const cut = nodeOffset(first) + alert[0].length
+    const cut = alert.end
     for (const child of first.children) {
       if (nodeOffset(child, 'end') <= cut) continue
       if (child.type === 'text' && nodeOffset(child) < cut) {
@@ -172,7 +225,7 @@ function parseMarkdown(body: string): {
         const items = node.children.flatMap(item => {
           const parts: Event[] = []
           const emptyTask = item.checked == null ? emptyTaskMarker(item.children[0]) : undefined
-          const checked = item.checked ?? emptyTask
+          const checked = item.checked ?? emptyTasks.get(nodeOffset(item)) ?? emptyTask
           if (checked !== undefined) parts.push({ type: 'task', checked })
           for (const child of item.children.slice(emptyTask === undefined ? 0 : 1)) {
             const events = child.type === 'paragraph'

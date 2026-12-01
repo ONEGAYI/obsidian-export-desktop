@@ -49,6 +49,7 @@ async function matchesReports(t: TestContext, input: string, expected: [string, 
   const result = await checkVault({ ...traversal, source })
   assert.equal(result.broken, expected.filter(r => r[2] === 'missing-file').length)
   assert.deepEqual(result.reports.map(({kind, raw, status}) => [kind, raw, status.type]), expected)
+  return result
 }
 
 const exportsByRule = {
@@ -66,6 +67,17 @@ const exportsByRule = {
     ['[[literal\\]]\n', '*literal\\*\n'],
     ['[[literal]\\]\n', '*literal*\n'],
   ],
+  'a standalone escaped closing bracket does not flow into inline syntax': [
+    ['[[a\\]*b*]]\n', '\\[\\[a\\]*b*\\]\\]\n'],
+    ['[[a\\]* b]]\n', '\\[\\[a\\]\\* b\\]\\]\n'],
+    ['[[a\\]*b]]\n', '\\[\\[a\\]\\*b\\]\\]\n'],
+    ['[[a\\]**b**]]\n', '\\[\\[a\\]**b**\\]\\]\n'],
+    ['[[a\\]`b`]]\n', '\\[\\[a\\]`b`\\]\\]\n'],
+    ['[[a\\]<i>b</i>]]\n', '\\[\\[a\\]<i>b</i>\\]\\]\n'],
+    ['[[a\\]~~b~~]]\n', '\\[\\[a\\]~~b~~\\]\\]\n'],
+    ['[[a\\]~~~b~~~]]\n', '*a\\]~~~b~~~*\n'],
+    ['[[a\\][inner]]\n', '\\[\\[a\\]\\[inner\\]\\]\n'],
+  ],
   'callouts allow only whitespace after the marker line': [
     ['> [!NOTE]  \n> Body\n', '\n > [!NOTE]\n > Body\n'],
     ['> [!NOTE]\t\n> Body\n', '\n > [!NOTE]\n > Body\n'],
@@ -77,6 +89,21 @@ const exportsByRule = {
     ['> [!NOTE]   \n> [[missing]]\n', '\n > [!NOTE]\n > *missing*\n'],
     ['> [!NOTE]\r> Body\r', '\n > [!NOTE]\n > Body\n'],
     ['> [!nOtE]\t\n> Body\n', '\n > [!NOTE]\n > Body\n'],
+  ],
+  'callout marker stays separate from Setext headings and thematic breaks': [
+    ['> [!NOTE]  \n> ---\n> Body\n', '\n > [!NOTE]\n > ---\n > \n > Body\n'],
+    ['> [!NOTE]  \n> Heading\n> =======\n', '\n > [!NOTE]\n > # Heading\n'],
+    ['> [!TIP]  \n> Heading\n> -------\n', '\n > [!TIP]\n > ## Heading\n'],
+    ['> Ordinary heading\n> ---\n> Body\n', '\n > \n > ## Ordinary heading\n > \n > Body\n'],
+    ['> [!NOTE] Inline words\n> =======\n', '\n > \n > # \\[!NOTE\\] Inline words\n'],
+    ['> [!NOTE]\n> # An ATX heading\n', '\n > [!NOTE]\n > # An ATX heading\n'],
+    ['> \n> [!NOTE]  \n> Heading\n> =======\n', '\n > \n > # \\[!NOTE\\]  \n > Heading\n'],
+    ['> \n> [!NOTE]\n> Body\n', '\n > \n > \\[!NOTE\\]\n > Body\n'],
+    [' > [!nOtE]   \r\n > Heading\r\n > -------\r\n', '\n > [!NOTE]\n > ## Heading\n'],
+    ['> > [!NOTE]  \n> > Heading\n> > =======\n', '\n > \n >  > [!NOTE]\n >  > # Heading\n'],
+    ['- [ ] \n\n  > [!NOTE]  \n  > Heading\n  > =======\n', '* [ ] \n\n > [!NOTE]\n > # Heading\n'],
+    ['> \\[!NOTE]  \n> Heading\n> =======\n', '\n > \n > # \\[!NOTE\\]  \n > Heading\n'],
+    ['> [!NOTE]\nHeading\n=======\n', '\n > [!NOTE]\n > Heading\n > =======\n'],
   ],
   'line-leading inline HTML stays in a paragraph, real HTML blocks stay opaque': [
     ['<span>**Bold**</span>\n', '<span>**Bold**</span>\n'],
@@ -105,6 +132,19 @@ const exportsByRule = {
     ['- [ ]', '* \\[ \\]\n'],
     ['- [ ]  ', '* [ ] \n'],
   ],
+  'a blank line after an empty task can end the list item': [
+    ['- [ ] \n\n  [letters](url)\n', '* [ ] \n\n[letters](url)\n'],
+    ['- [x]\n\n  * child\n', '* [x] \n\n* child\n'],
+    ['1. [ ]\n\n   continuation\n', '1. [ ] \n\ncontinuation\n'],
+    ['> - [ ]\n> \n>   continuation\n', '\n > \n > * [ ] \n > \n > continuation\n'],
+    ['- [ ]\n\n  continuation\n\n- next\n', '* [ ] \n\ncontinuation\n\n* next\n'],
+    ['- [ ] \n\n  paragraph\n- next\n', '* [ ] \n\nparagraph\n\n* next\n'],
+    ['- [ ]\n  - child\n', '* [ ] \n  * child\n'],
+    ['- [ ] body\n\n  paragraph\n', '* [ ] body\n  \n  paragraph\n'],
+    ['- [ ]\n\n    code\n', '* [ ] \n\n    code\n    \n'],
+    ['- [ ] \n\n  para\n\n  - sub\n', '* [ ] \n\npara\n\n* sub\n'],
+    ['- [ ] \n\n  [x]: url\n\n  [x]\n', '* [ ] \n\n[x]\n\n[x]: url\n'],
+  ],
 }
 
 for (const [rule, examples] of Object.entries(exportsByRule)) {
@@ -115,6 +155,12 @@ for (const [rule, examples] of Object.entries(exportsByRule)) {
   })
 }
 
+test('a link after an empty task keeps its source line after normalization', async t => {
+  const markdown = '- [ ] \n\n  [letters](url)\n'
+  const result = await matchesReports(t, markdown, [['markdown-link', 'url', 'missing-file']])
+  assert.equal(result.reports[0]?.line, 3)
+})
+
 test('link checks recognize the same escaped wiki delimiters as export', async t => {
   const input = '[\\[literal]]\n\\[\\[literal]]\n![\\[literal]]\n\\[[live]]\n[[ending]\\]\n[[other\\]]\n[[a\\]b]]\n'
   await matchesReports(t, input, [
@@ -123,6 +169,21 @@ test('link checks recognize the same escaped wiki delimiters as export', async t
     ['wiki-link', 'other\\', 'missing-file'],
     ['wiki-link', 'a\\]b', 'missing-file'],
   ])
+})
+
+test('escaped closing brackets still belong to continuous reference text', async t => {
+  const cases: [string, [string, string, string][]][] = [
+    ['[[a\\]*b*]]\n', []],
+    ['[[a\\]* b]]\n', []],
+    ['[[a\\]b *c*]]\n', [['wiki-link', 'a\\]b *c*', 'missing-file']]],
+    ['[[a\\] *b*]]\n', [['wiki-link', 'a\\] *b*', 'missing-file']]],
+    ['[[a|`\\]*b*`]]\n', [['wiki-link', 'a|`\\]*b*`', 'missing-file']]],
+    ['[[a\\]~~~b~~~]]\n', [['wiki-link', 'a\\]~~~b~~~', 'missing-file']]],
+    ['[[a\\][$one](missing)]]\n', [['markdown-link', 'missing', 'missing-file']]],
+  ]
+  for (const [input, expected] of cases) {
+    await t.test(JSON.stringify(input), child => matchesReports(child, input, expected))
+  }
 })
 
 test('link checks scan inline HTML content but not HTML block bodies', async t => {
