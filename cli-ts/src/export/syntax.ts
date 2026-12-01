@@ -195,10 +195,14 @@ const wiki: Construct = {
 const yamlClose: Construct = {
   partial: true,
   tokenize(effects, ok, nok) {
+    const { now } = this
     let delimiter = 0
     let matched = 0
     function begin(code: Code): State | undefined {
       if (code !== 45 && code !== 46) return nok(code)
+      // Pulldown checks the original line, not the flow stream after
+      // micromark has consumed blockquote and other container prefixes.
+      if (now().column !== 1) return nok(code)
       delimiter = code
       effects.enter('vaultYamlClosing')
       return sequence(code)

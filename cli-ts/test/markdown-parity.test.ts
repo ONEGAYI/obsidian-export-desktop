@@ -105,6 +105,16 @@ const exportsByRule = {
     ['> \\[!NOTE]  \n> Heading\n> =======\n', '\n > \n > # \\[!NOTE\\]  \n > Heading\n'],
     ['> [!NOTE]\nHeading\n=======\n', '\n > [!NOTE]\n > Heading\n > =======\n'],
   ],
+  'quoted separators cannot close YAML metadata; raw top-level pairs still can': [
+    ['> [!NOTE]\n> ---\n> Body\n> ---\n', '\n > [!NOTE]\n > ---\n > \n > ## Body\n'],
+    ['> ---\n> title: Quoted rule\n> ---\n', '\n > \n > ---\n > \n > ## title: Quoted rule\n'],
+    ['> [!NOTE]\n> ---\n> title: Quoted rule\n> ...\n', '\n > [!NOTE]\n > ---\n > \n > title: Quoted rule\n > ...\n'],
+    ['- ---\n  title: A rule\n  ---\n', '---\n\n## title: A rule\n'],
+    ['---\ntitle: first\n---\n\nBody\n', '---\ntitle: first\n---\n\nBody\n'],
+    ['Before\n\n---\ntitle: Later\n---\n\nAfter\n', '---\ntitle: Later\n---\n\nBefore\n\nAfter\n'],
+    ['---\na: first\n---\n\nBefore\n\n---\nb: second\n...\n\nAfter\n', '---\na: first\nb: second\n---\n\nBefore\n\nAfter\n'],
+    ['---\ntitle: Anchored\n  ---\n', '---\n\n## title: Anchored\n'],
+  ],
   'line-leading inline HTML stays in a paragraph, real HTML blocks stay opaque': [
     ['<span>**Bold**</span>\n', '<span>**Bold**</span>\n'],
     ['<mark>[[missing]]</mark>\n', '<mark>*missing*</mark>\n'],
