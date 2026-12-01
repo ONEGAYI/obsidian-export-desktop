@@ -301,6 +301,7 @@ export default function App() {
   const [cancelled, setCancelled] = useState(false);
   const [sidecarBanner, setSidecarBanner] = useState<string | null>(null);
   const [sidecarError, setSidecarError] = useState<string | null>(null);
+  const sidecarReady = sidecarBanner !== null;
   const [check, setCheck] = useState<LinkCheckState>(EMPTY_LINK_CHECK);
   const [update, setUpdate] = useState<UpdateState>(EMPTY_UPDATE);
   const [updateProxy, setUpdateProxy] = useState<UpdateProxyConfig>(() =>
@@ -321,11 +322,11 @@ export default function App() {
       .catch((err) => setSidecarError(String(err)));
   }, []);
 
-  // Automatic update check on launch: at most once per day, gated by the
-  // preference, silent on failure (the verdict surfaces the next time the
+  // Automatic update check after the CLI handshake: at most once per day,
+  // gated by the preference, silent on failure (the verdict surfaces the next time the
   // "About" page is opened; the panel folds whatever events arrived).
   useEffect(() => {
-    if (!optionsRef.current.autoCheckUpdates || !dueUpdateCheck()) {
+    if (!sidecarReady || !optionsRef.current.autoCheckUpdates || !dueUpdateCheck()) {
       return;
     }
     // Delay past the user's first interactions: the check shares the sidecar
@@ -339,7 +340,7 @@ export default function App() {
       });
     }, 2500);
     return () => window.clearTimeout(timer);
-  }, []);
+  }, [sidecarReady]);
 
   // All sidecar subscriptions live in a single effect with no dependencies.
   // The one per-language value they need (the export log's warning label)
@@ -609,6 +610,7 @@ export default function App() {
 
   const updateHandlers: UpdateHandlers = {
     state: update,
+    sidecarReady,
     proxyHost: updateProxy.host ?? "",
     proxyPort: updateProxy.port === null ? "" : String(updateProxy.port),
     onProxyChange: handleUpdateProxyChange,
@@ -649,7 +651,7 @@ export default function App() {
     setCheck(EMPTY_LINK_CHECK);
   }, []);
 
-  const canExport = source !== "" && destination !== "" && !sidecarError;
+  const canExport = source !== "" && destination !== "" && sidecarReady;
 
   return (
     <div className="flex h-screen flex-col bg-[var(--background-secondary)]">

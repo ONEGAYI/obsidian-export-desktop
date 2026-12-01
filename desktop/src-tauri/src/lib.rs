@@ -1,4 +1,5 @@
 mod events;
+mod node_runtime;
 mod sidecar;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]

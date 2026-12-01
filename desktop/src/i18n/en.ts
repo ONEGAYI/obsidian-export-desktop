@@ -39,11 +39,8 @@ export const en: Dict = {
     warningLog: "Warning",
     sidecarUnavailable: "Sidecar unavailable",
     sidecarErrorTitle: "Sidecar process unavailable",
-    sidecarErrorHint: {
-      pre: "Run",
-      code: "just desktop-sync-sidecar",
-      post: "and restart the app.",
-    },
+    sidecarErrorHint:
+      "This app uses Node.js from PATH. Follow the instructions below, then restart the app.",
     sourceLabel: "Vault source",
     sourcePlaceholder: "Choose an Obsidian vault folder or a single note",
     destinationLabel: "Destination",

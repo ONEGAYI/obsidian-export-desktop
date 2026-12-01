@@ -1,10 +1,15 @@
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { I18nProvider } from "@/i18n";
+import { en } from "@/i18n/en";
 import type { UpdateEvent, UpdateExit } from "@/lib/sidecar";
 
 import {
   EMPTY_UPDATE,
   EMPTY_UPDATE_PROXY,
+  UpdatePanel,
   applyUpdateEvents,
   applyUpdateExit,
   dueUpdateCheck,
@@ -189,6 +194,37 @@ function stubStorage(initial: Record<string, string> = {}) {
   });
   return store;
 }
+
+describe("system Node requirement in the update panel", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it.each([false, true])("requires a ready CLI to check or download (ready: %s)", (sidecarReady) => {
+    stubStorage({ "obsidian-export-language": "en" });
+    const noop = () => undefined;
+    const panel = createElement(UpdatePanel, {
+      state: applyUpdateEvents(EMPTY_UPDATE, [availableResult]),
+      sidecarReady,
+      autoCheckEnabled: false,
+      onAutoCheckChange: noop,
+      proxyHost: "",
+      proxyPort: "",
+      onProxyChange: noop,
+      onCheckNow: noop,
+      onDownload: noop,
+      onInstall: noop,
+      onCancelDownload: noop,
+    });
+    const html = renderToStaticMarkup(createElement(I18nProvider, { children: panel }));
+    const buttons = html.match(/<button\b[^>]*>[\s\S]*?<\/button>/g) ?? [];
+    for (const label of [en.options.updateCheckNowBtn, en.options.updateDownload]) {
+      const button = buttons.find((entry) => entry.includes(label));
+      expect(button, label).toBeDefined();
+      expect(button?.split(">")[0].includes(' disabled=""'), label).toBe(!sidecarReady);
+    }
+  });
+});
 
 describe("update check throttle", () => {
   afterEach(() => {

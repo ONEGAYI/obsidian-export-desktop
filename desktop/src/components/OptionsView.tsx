@@ -46,6 +46,7 @@ import {
 /** Update actions handed down from App (the sidecar slots live there). */
 export interface UpdateHandlers {
   state: UpdateState;
+  sidecarReady: boolean;
   /** Proxy preference display values ("" = unset). */
   proxyHost: string;
   proxyPort: string;
@@ -619,6 +620,7 @@ export function OptionsView({
             {page === "about" && (
               <UpdatePanel
                 state={update.state}
+                sidecarReady={update.sidecarReady}
                 autoCheckEnabled={options.autoCheckUpdates}
                 onAutoCheckChange={(autoCheckUpdates) => patch({ autoCheckUpdates })}
                 proxyHost={update.proxyHost}
