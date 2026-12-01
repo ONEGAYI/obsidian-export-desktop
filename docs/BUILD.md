@@ -34,6 +34,11 @@ npm --prefix cli-ts test
 `cli-ts/dist/index.js`。构建结果可在 Node 18 及以上运行；其他项目在构建时导入，
 不需要启动 CLI。用 `npm pack ./cli-ts` 可生成供本地接入的模块包。
 
+嵌入到使用不同双链规则的宿主时，可用 `ExportRuntime.createWikiTargetResolver`
+提供解析函数，普通双链和嵌入共用它。参数是已按库忽略规则筛选的文件路径；
+解析结果为 `found`、`missing` 或 `ambiguous`，命中必须返回清单中的原始路径。
+不提供时，独立 CLI 和桌面版沿用原有匹配顺序。
+
 ### 完整版与精简版
 
 完整版默认启用 `update`，桌面安装包也使用完整版来保留更新检查。精简版只去掉

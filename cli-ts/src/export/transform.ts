@@ -1,16 +1,14 @@
 
 import { readFile } from 'node:fs/promises'
 import { basename, dirname, extname, posix, relative } from 'node:path'
-import type { DiagramSession, ExportOptions } from '../contracts.ts'
-import { displayWikiReference, formatAnchor, parseWikiReference, resolveWikiFile } from '../vault/index.ts'
-import type { buildVaultIndex } from '../vault/index.ts'
+import type { DiagramSession, ExportOptions, WikiTargetResolver } from '../contracts.ts'
+import { displayWikiReference, formatAnchor, parseWikiReference } from '../vault/index.ts'
 import { pathUnder } from '../vault/paths.ts'
 import { text, wrap, type Event } from './events.ts'
 import { FrontmatterDecodeError } from './frontmatter.ts'
 import { aggregateInlineText, inlineText, parseAlias, parseNote, type ParsedNote } from './note-analysis.ts'
 import { selectBlock, selectSection } from './ranges.ts'
 
-type VaultIndex = ReturnType<typeof buildVaultIndex>
 type Reference = ReturnType<typeof parseWikiReference>
 type Warn = (path: string | null, message: string) => void
 
@@ -121,30 +119,33 @@ function rebaseEmbeddedLink(event: Event, directoryFromOrigin: string): Event {
   return { ...event, tag: { ...tag, url: posix.join(directoryFromOrigin, localPath) + suffix, linkKind: 'inline' } }
 }
 
-export function createTransformer(settings: ExportOptions, index: VaultIndex, warn: Warn, signal?: AbortSignal, diagrams?: DiagramSession) {
+export function createTransformer(settings: ExportOptions, resolveWikiTarget: WikiTargetResolver, warn: Warn, signal?: AbortSignal, diagrams?: DiagramSession) {
   const at = (files: readonly string[]) => files[files.length - 1]
 
-  function lookup(file: string, source: string): string | undefined {
-    const result = resolveWikiFile(index, trimTrailingCurrentDirs(source), file)
-    return result.type === 'found' ? result.path : undefined
+  function lookup(file: string, source: string) {
+    return resolveWikiTarget(trimTrailingCurrentDirs(source), file)
   }
 
-  function warnMissing(kind: 'referenced' | 'embedded', reference: Reference, from: string) {
-    warn(from, "Unable to find " + kind + " note\n\tReference: '" + (reference.file ?? from) + "'\n\tSource: '" + from + "'\n")
+  function warnUnresolved(kind: 'referenced' | 'embedded', reference: Reference, from: string, cause: 'missing' | 'ambiguous') {
+    const message = cause === 'ambiguous'
+      ? 'Ambiguous ' + kind + ' note; specify a path relative to the source note'
+      : 'Unable to find ' + kind + ' note'
+    warn(from, message + "\n\tReference: '" + (reference.file ?? from) + "'\n\tSource: '" + from + "'\n")
   }
 
   function resolvedLink(target: string, reference: Reference, files: readonly string[], image = false): Event[] {
     return linkEvents(diagrams?.assetPath(target) ?? target, reference, files, image)
   }
 
-  function link(reference: Reference, files: readonly string[]): Event[] {
+  async function link(reference: Reference, files: readonly string[]): Promise<Event[]> {
     const current = at(files)
-    const target = reference.file === undefined ? current : lookup(reference.file, current)
-    if (target === undefined) {
-      warnMissing('referenced', reference, current)
+    if (reference.file === undefined) return resolvedLink(current, reference, files)
+    const target = await lookup(reference.file, current)
+    if (target.type !== 'found') {
+      warnUnresolved('referenced', reference, current, target.type)
       return wrap({ kind: 'emphasis' }, displayEvents(reference))
     }
-    return resolvedLink(target, reference, files)
+    return resolvedLink(target.path, reference, files)
   }
 
   function limit(tree: readonly string[]) {
@@ -185,7 +186,7 @@ export function createTransformer(settings: ExportOptions, index: VaultIndex, wa
     if (!reference.section) return link(reference, files)
     const current = at(files)
     if (settings.noRecursiveEmbeds || files.filter(file => samePath(file, current)).length > 1) {
-      return [text('→ '), ...link(reference, files)]
+      return [text('→ '), ...resolvedLink(current, reference, files)]
     }
     const tree = [...files, current]
     limit(tree)
@@ -206,11 +207,12 @@ export function createTransformer(settings: ExportOptions, index: VaultIndex, wa
   async function embed(reference: Reference, original: readonly Event[], files: readonly string[]): Promise<Event[]> {
     if (reference.file === undefined) return sameFile(reference, original, files)
     const current = at(files)
-    const target = lookup(reference.file, current)
-    if (target === undefined) {
-      warnMissing('embedded', reference, current)
+    const resolution = await lookup(reference.file, current)
+    if (resolution.type !== 'found') {
+      warnUnresolved('embedded', reference, current, resolution.type)
       return []
     }
+    const target = resolution.path
 
     const tree = [...files, target]
     limit(tree)
@@ -242,7 +244,7 @@ export function createTransformer(settings: ExportOptions, index: VaultIndex, wa
         continue
       }
       const ref = parseWikiReference(event.text)
-      const addition = event.embed ? await embed(ref, events, files) : link(ref, files)
+      const addition = await (event.embed ? embed(ref, events, files) : link(ref, files))
       for (const segment of addition) expanded.push(segment)
     }
     return expanded

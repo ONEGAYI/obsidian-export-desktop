@@ -35,10 +35,21 @@ export type ExportEvent =
   | { type: 'diagram-render'; language: string; index: number; total: number }
   | { type: 'end'; failed: string[] }
 
+export type WikiTargetResolution =
+  | { type: 'found'; path: string }
+  | { type: 'missing' | 'ambiguous' }
+
+export type WikiTargetResolver =
+  (source: string, file: string) => WikiTargetResolution | Promise<WikiTargetResolution>
+
 export interface ExportRuntime {
   emit?(event: ExportEvent): void
   stderr?(line: string): void
   signal?: AbortSignal
+  /** Overrides the default Obsidian matching for wiki links and embeds.
+   * The resolver receives the exporting note's path and a parsed file part.
+   * A found path must be one of the exact paths in the filtered vault list. */
+  createWikiTargetResolver?(files: readonly string[]): WikiTargetResolver
 }
 
 export interface CheckOptions extends WalkOptions {

@@ -3,9 +3,9 @@ import { copyFile, mkdir, stat, utimes, writeFile } from 'node:fs/promises'
 import type { Stats } from 'node:fs'
 import { cpus } from 'node:os'
 import { basename, dirname } from 'node:path'
-import type { DiagramFence, DiagramSession, ExportOptions, ExportRuntime } from '../contracts.ts'
+import type { DiagramFence, DiagramSession, ExportOptions, ExportRuntime, WikiTargetResolver } from '../contracts.ts'
 import { prepareDiagrams } from '../diagrams/index.ts'
-import { buildVaultIndex, walkVault } from '../vault/index.ts'
+import { buildVaultIndex, resolveWikiFile, walkVault } from '../vault/index.ts'
 import { appendPath, pathUnder } from '../vault/paths.ts'
 import { rewriteComments } from './comments.ts'
 import { text, wrap, type Event } from './events.ts'
@@ -35,6 +35,25 @@ function timestampSeconds(nanos: bigint): string {
 }
 
 const missingPath = (path: string) => new Error('No such file or directory: ' + path)
+
+function createExportWikiResolver(
+  files: readonly string[],
+  factory: ExportRuntime['createWikiTargetResolver'],
+): WikiTargetResolver {
+  if (factory) {
+    const allowed = new Set(files)
+    const resolve = factory(files)
+    return async (source, file) => {
+      const result = await resolve(source, file)
+      return result.type === 'found' && !allowed.has(result.path) ? { type: 'missing' } : result
+    }
+  }
+  const index = buildVaultIndex(files)
+  return (source, file) => {
+    const result = resolveWikiFile(index, source, file)
+    return result.type === 'out-of-bounds' ? { type: 'missing' } : result
+  }
+}
 
 function tagSkipped(frontmatter: Frontmatter | undefined, options: ExportOptions): boolean {
   const tags = frontmatter ? frontmatter.tags : []
@@ -152,7 +171,7 @@ export async function exportVault(options: ExportOptions, runtime: ExportRuntime
   if (underRoot === undefined) throw new Error("start-at path '" + startAt + "' is not under the export root '" + root + "'")
 
   const files = await walkVault(root, options)
-  const index = buildVaultIndex(files)
+  const resolveWikiTarget = createExportWikiResolver(files, runtime.createWikiTargetResolver)
   const one = rootMetadata.isFile() || startMetadata.isFile()
   const destinationMetadata = await pathStat(options.destination)
   if (one && !destinationMetadata?.isDirectory()) {
@@ -171,7 +190,7 @@ export async function exportVault(options: ExportOptions, runtime: ExportRuntime
   }) : undefined
 
   try {
-    const worker = createTransformer(options, index, warn, signal, diagrams)
+    const worker = createTransformer(options, resolveWikiTarget, warn, signal, diagrams)
     const jobs: { source: string; destination: string }[] = []
     if (one) {
       const destination = destinationMetadata?.isDirectory()

@@ -120,6 +120,49 @@ test('links inside a note embed keep their source directory after expansion', as
   assert.equal(output.match(/^\[picture\]:/gm)?.length, 1)
 })
 
+test('library reference policy controls both links and embeds within the filtered vault', async t => {
+  const directory = mkdtempSync(join(tmpdir(), 'obsidian-export-ts-wiki-policy-'))
+  t.after(() => rmSync(directory, { recursive: true, force: true }))
+  const source = join(directory, 'vault')
+  const folder = join(source, 'folder')
+  const startAt = join(folder, 'Main.md')
+  const destination = join(directory, 'copy.md')
+  const sameFolder = join(folder, 'Details.md')
+  const excluded = join(source, 'Ignored.md')
+  mkdirSync(folder, { recursive: true })
+  writeFileSync(startAt, '[[Details.md]]\n\n![[Details.md]]\n\n[[Duplicate]]\n\n![[Ignored]]\n')
+  writeFileSync(sameFolder, 'Same folder body.\n')
+  writeFileSync(join(source, 'Details.md'), 'Legacy root body.\n')
+  writeFileSync(excluded, 'An ignored note.\n')
+  writeFileSync(join(source, '.export-ignore'), '/Ignored.md\n')
+
+  const options = defaults(source, destination, { startAt })
+  const events: ExportEvent[] = []
+  await exportVault(options, {
+    createWikiTargetResolver: files => {
+      assert.ok(files.includes(sameFolder))
+      assert.ok(!files.includes(excluded))
+      return async (from, file) => {
+        assert.equal(from, startAt)
+        if (file === 'Details.md') return { type: 'found', path: sameFolder }
+        if (file === 'Duplicate') return { type: 'ambiguous' }
+        return { type: 'found', path: excluded }
+      }
+    },
+    emit: event => events.push(event),
+  })
+  const output = readFileSync(destination, 'utf8')
+  assert.match(output, /\[Details\.md\]\(Details\.md\)/)
+  assert.match(output, /Same folder body/)
+  assert.doesNotMatch(output, /Legacy root body|An ignored note/)
+  assert.ok(events.some(event => event.type === 'warning' && /[Aa]mbiguous.*Duplicate/s.test(event.message)))
+  assert.ok(events.some(event => event.type === 'warning' && /Unable to find embedded note.*Ignored/s.test(event.message)))
+
+  // Omit the hook: standalone export keeps the original Obsidian ordering.
+  await exportVault(options, { emit() {} })
+  assert.match(readFileSync(destination, 'utf8'), /\[Details\.md\]\(\.\.\/Details\.md\)[\s\S]*Legacy root body/)
+})
+
 function runRustStartAt(source: string, startAt: string, destination: string) {
   assert.ok(oraclePath)
   const rust = spawnSync(oraclePath, ['--hidden', '--no-git', '--progress', 'json',
