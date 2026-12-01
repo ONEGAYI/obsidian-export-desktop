@@ -1,18 +1,20 @@
 //! Orchestration of the obsidian-export CLI sidecar.
 //!
 //! The desktop app never implements any conversion logic itself: it spawns the
-//! bundled CLI with `--progress json`, forwards the parsed event stream to the
-//! frontend, and maps process exit onto UI state (see docs/sidecar-events.md).
+//! bundled CLI script with system Node.js and `--progress json`, forwards the parsed event stream
+//! to the frontend, and maps process exit onto UI state (see docs/sidecar-events.md).
 
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 
 use serde::Deserialize;
+use tauri::path::BaseDirectory;
 use tauri::{AppHandle, Emitter, Manager, State};
-use tauri_plugin_shell::process::{CommandChild, CommandEvent};
+use tauri_plugin_shell::process::{Command, CommandChild, CommandEvent};
 use tauri_plugin_shell::ShellExt;
 
 use crate::events::{self, ParsedCheckLine, ParsedLine, ParsedUpdateLine};
+use crate::node_runtime::{find_node, require_supported_version, required_major};
 
 /// Tauri event names emitted to the frontend.
 pub const EVENT_SIDECAR_EVENT: &str = "sidecar-event";
@@ -59,10 +61,70 @@ struct SlotState {
     occupant: OccupiedBy,
 }
 
-/// Handle of a running export, if any.
+/// Shared sidecar launch configuration and the running child, if any.
 #[derive(Default)]
 pub struct ExportState {
+    launch: OnceLock<Result<SidecarLaunch, String>>,
     slot: Mutex<SlotState>,
+}
+
+/// Both paths are resolved once against the desktop process's environment.
+/// Check and execute the same absolute Node path without a shell lookup.
+struct SidecarLaunch {
+    node: PathBuf,
+    script: PathBuf,
+}
+
+impl SidecarLaunch {
+    fn detect(app: &AppHandle) -> Result<Self, String> {
+        let node = find_node(std::env::var_os("PATH").as_deref())?;
+        // ShellExt supplies CREATE_NO_WINDOW on Windows; the conversion
+        // keeps it and lets the one-time probe also serve synchronous callers.
+        let mut probe = std::process::Command::from(app.shell().command(&node).arg("--version"));
+        let output = probe.output().map_err(|err| {
+            format!(
+                "Could not run Node.js at '{}': {err}. Install Node.js {}.x, put it first in PATH, and restart the app.",
+                node.display(),
+                required_major()
+            )
+        })?;
+        if !output.status.success() {
+            return Err(format!(
+                "Node.js at '{}' failed --version ({}): {}. Put Node.js {}.x first in PATH and restart the app.",
+                node.display(),
+                output.status,
+                String::from_utf8_lossy(&output.stderr).trim(),
+                required_major()
+            ));
+        }
+        require_supported_version(&node, &String::from_utf8_lossy(&output.stdout))?;
+
+        let script = app
+            .path()
+            .resolve("sidecar/obsidian-export.cjs", BaseDirectory::Resource)
+            .map_err(|err| format!("Could not locate the bundled CLI script: {err}"))?;
+        if !script.is_file() {
+            return Err(format!(
+                "Bundled CLI script missing at '{}'. Reinstall the app or run just desktop-sync-sidecar when building from source.",
+                script.display()
+            ));
+        }
+        Ok(Self { node, script })
+    }
+
+    fn command(&self, app: &AppHandle) -> Command {
+        app.shell().command(&self.node).arg(&self.script)
+    }
+}
+
+fn sidecar_command(app: &AppHandle) -> Result<Command, String> {
+    let state = app.state::<ExportState>();
+    state
+        .launch
+        .get_or_init(|| SidecarLaunch::detect(app))
+        .as_ref()
+        .map(|launch| launch.command(app))
+        .map_err(Clone::clone)
 }
 
 fn take_child(app: &AppHandle) -> Option<CommandChild> {
@@ -487,11 +549,14 @@ fn build_check_args(options: &ExportOptions, target: LinkCheckTarget, source: &s
 /// of failing later with cryptic event-stream errors.
 #[tauri::command]
 pub async fn check_sidecar(app: AppHandle) -> Result<String, String> {
-    let output = app
-        .shell()
-        .sidecar("obsidian-export")
-        .map_err(|err| format!("sidecar binary not found: {err}"))?
-        .args(["--version"])
+    // Do the one-time system probe off the async executor. Normal UI
+    // actions start after this handshake; the spawn path stays synchronous
+    // after claiming the child slot, as before.
+    let command = tauri::async_runtime::spawn_blocking(move || sidecar_command(&app))
+        .await
+        .map_err(|err| format!("Could not check the CLI runtime: {err}"))??;
+    let output = command
+        .arg("--version")
         .output()
         .await
         .map_err(|err| format!("failed to run sidecar: {err}"))?;
@@ -569,6 +634,7 @@ fn spawn_export_sidecar(
     ),
     String,
 > {
+    let command = sidecar_command(app)?;
     // Resolve picked paths against the GUI process's working directory up
     // front, so the sidecar contract holds even for manually typed relative
     // paths: the events echo `path` back in the same absolute shape they
@@ -588,10 +654,7 @@ fn spawn_export_sidecar(
     let target_arg = target.to_string_lossy().into_owned();
 
     let args = build_args(options, &source_arg, &target_arg);
-    let (rx, child) = app
-        .shell()
-        .sidecar("obsidian-export")
-        .map_err(|err| format!("sidecar binary not found: {err}"))?
+    let (rx, child) = command
         .args(&args)
         .spawn()
         .map_err(|err| format!("failed to spawn sidecar: {err}"))?;
@@ -809,15 +872,13 @@ fn spawn_check_sidecar(
     options: &ExportOptions,
     target: LinkCheckTarget,
 ) -> Result<(tauri::async_runtime::Receiver<CommandEvent>, CommandChild), String> {
+    let command = sidecar_command(app)?;
     let source_path = std::path::absolute(source)
         .map_err(|err| format!("invalid source path '{source}': {err}"))?;
     let source_arg = source_path.to_string_lossy().into_owned();
 
     let args = build_check_args(options, target, &source_arg);
-    let (rx, child) = app
-        .shell()
-        .sidecar("obsidian-export")
-        .map_err(|err| format!("sidecar binary not found: {err}"))?
+    let (rx, child) = command
         .args(&args)
         .spawn()
         .map_err(|err| format!("failed to spawn sidecar: {err}"))?;
@@ -964,6 +1025,7 @@ fn spawn_update_sidecar(
     ),
     String,
 > {
+    let command = sidecar_command(app)?;
     let output_dir = match action {
         UpdateAction::Download => {
             let dir = update_downloads_dir();
@@ -1007,10 +1069,7 @@ fn spawn_update_sidecar(
         },
         proxy,
     );
-    let (rx, child) = app
-        .shell()
-        .sidecar("obsidian-export")
-        .map_err(|err| format!("sidecar binary not found: {err}"))?
+    let (rx, child) = command
         .args(&args)
         .spawn()
         .map_err(|err| format!("failed to spawn sidecar: {err}"))?;

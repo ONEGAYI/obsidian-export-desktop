@@ -38,12 +38,8 @@ export const zh = {
     warningLog: "警告",
     sidecarUnavailable: "边车不可用",
     sidecarErrorTitle: "边车进程不可用",
-    // 富文本条目：三段拼出「运行 <code>…</code> 后重启应用。」中英语序均可适配。
-    sidecarErrorHint: {
-      pre: "运行",
-      code: "just desktop-sync-sidecar",
-      post: "后重启应用。",
-    },
+    sidecarErrorHint:
+      "应用使用 PATH 中的 Node.js。请按下方提示修复后重启应用。",
     sourceLabel: "Vault 来源",
     sourcePlaceholder: "选择 Obsidian vault 文件夹或单篇笔记",
     destinationLabel: "导出目标",

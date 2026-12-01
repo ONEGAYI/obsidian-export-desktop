@@ -299,6 +299,7 @@ export function updateProxyArg(config: UpdateProxyConfig): string | null {
 
 interface UpdatePanelProps {
   state: UpdateState;
+  sidecarReady: boolean;
   autoCheckEnabled: boolean;
   onAutoCheckChange: (enabled: boolean) => void;
   /** Proxy preference display values ("" = unset → 127.0.0.1 / direct). */
@@ -316,6 +317,7 @@ interface UpdatePanelProps {
  * and side effects are owned by App. */
 export function UpdatePanel({
   state,
+  sidecarReady,
   autoCheckEnabled,
   onAutoCheckChange,
   proxyHost,
@@ -525,7 +527,7 @@ export function UpdatePanel({
           <div className="flex flex-wrap gap-1.5">
             <Button
               size="sm"
-              disabled={busy}
+              disabled={busy || !sidecarReady}
               onClick={onCheckNow}
             >
               {state.phase === "checking" ? (
@@ -540,7 +542,12 @@ export function UpdatePanel({
               state.phase === "failed" ||
               state.phase === "cancelled"
             ) && (
-              <Button size="sm" variant="outline" disabled={busy} onClick={onDownload}>
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={busy || !sidecarReady}
+                onClick={onDownload}
+              >
                 <DownloadIcon className="size-3.5" />
                 {t.options.updateDownload}
               </Button>
