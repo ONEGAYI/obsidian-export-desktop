@@ -85,6 +85,41 @@ test('relative attachment embeds render the first resolved target', async t => {
   assert.deepEqual(events.filter(event => event.type === 'warning'), [])
 })
 
+test('links inside a note embed keep their source directory after expansion', async t => {
+  const directory = mkdtempSync(join(tmpdir(), 'obsidian-export-ts-embed-links-'))
+  t.after(() => rmSync(directory, { recursive: true, force: true }))
+  const source = join(directory, 'vault')
+  const startAt = join(source, 'Top.md')
+  const destination = join(directory, 'copy.md')
+  mkdirSync(join(source, 'Nested Notes', 'figures'), { recursive: true })
+  writeFileSync(join(source, 'Nested Notes', 'figures', 'plot.svg'), '<svg/>')
+  writeFileSync(startAt, '[Root][picture]\n\n![[Nested Notes/Note#Topic]]\n\n[picture]: root.svg\n')
+  writeFileSync(join(source, 'Nested Notes', 'Note.md'), [
+    '# Topic',
+    '![diagram](figures/plot.svg)',
+    '[Adjacent](Other.md#Topic)',
+    '![suffix](../shared/a%20b.svg?raw=1#crop "kept")',
+    '![from reference][picture]',
+    '[External](https://example.test/image.svg?raw=1#crop)',
+    '![CDN](//example.test/image.svg)',
+    '[Within](#topic)',
+    '[Query](?q=1)',
+    '![[./figures/plot.svg|wiki]]',
+    '[picture]: figures/different.svg "title"',
+  ].join('\n\n'))
+  await exportVault(defaults(source, destination, { startAt }))
+  const output = readFileSync(destination, 'utf8')
+  for (const link of [
+    '[Root][picture]', '[picture]: root.svg',
+    '![diagram](Nested%20Notes/figures/plot.svg)', '[Adjacent](Nested%20Notes/Other.md#Topic)',
+    '![suffix](shared/a%20b.svg?raw=1#crop "kept")',
+    '![from reference](Nested%20Notes/figures/different.svg "title")',
+    '[External](https://example.test/image.svg?raw=1#crop)', '![CDN](//example.test/image.svg)',
+    '[Within](#topic)', '[Query](?q=1)', '![wiki](Nested%20Notes/figures/plot.svg)',
+  ]) assert.ok(output.includes(link), `Expected ${link} in:\n${output}`)
+  assert.equal(output.match(/^\[picture\]:/gm)?.length, 1)
+})
+
 function runRustStartAt(source: string, startAt: string, destination: string) {
   assert.ok(oraclePath)
   const rust = spawnSync(oraclePath, ['--hidden', '--no-git', '--progress', 'json',

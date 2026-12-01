@@ -1,6 +1,6 @@
 
 import { readFile } from 'node:fs/promises'
-import { basename, dirname, extname, relative } from 'node:path'
+import { basename, dirname, extname, posix, relative } from 'node:path'
 import type { DiagramSession, ExportOptions } from '../contracts.ts'
 import { displayWikiReference, formatAnchor, parseWikiReference, resolveWikiFile } from '../vault/index.ts'
 import type { buildVaultIndex } from '../vault/index.ts'
@@ -104,6 +104,21 @@ function withoutSize(reference: Reference): Reference {
   return reference.label && /^[0-9]+$/.test(reference.label)
     ? { ...reference, label: undefined }
     : reference
+}
+
+function rebaseEmbeddedLink(event: Event, directoryFromOrigin: string): Event {
+  if (!directoryFromOrigin || (event.type !== 'start' && event.type !== 'end')) return event
+  const { tag } = event
+  const url = tag.url
+  if ((tag.kind !== 'link' && tag.kind !== 'image') || !url || tag.linkKind === 'angle' ||
+    /^(?:[a-z][a-z\d+.-]*:|[/#?])/i.test(url)) return event
+
+  const suffixAt = url.search(/[?#]/)
+  const localPath = suffixAt < 0 ? url : url.slice(0, suffixAt)
+  const suffix = suffixAt < 0 ? '' : url.slice(suffixAt)
+  // Keep the original URL encoding. Render rebased references inline so
+  // unrelated definitions with the same label in the outer note cannot win.
+  return { ...event, tag: { ...tag, url: posix.join(directoryFromOrigin, localPath) + suffix, linkKind: 'inline' } }
 }
 
 export function createTransformer(settings: ExportOptions, index: VaultIndex, warn: Warn, signal?: AbortSignal, diagrams?: DiagramSession) {
@@ -217,10 +232,13 @@ export function createTransformer(settings: ExportOptions, index: VaultIndex, wa
 
   async function expand(events: readonly Event[], files: readonly string[]): Promise<Event[]> {
     const expanded: Event[] = []
+    const directoryFromOrigin = encodeDestination(relative(
+      dirname(trimTrailingCurrentDirs(files[0])), dirname(trimTrailingCurrentDirs(at(files))),
+    ).replaceAll('\\', '/'))
     for (const event of events) {
       signal?.throwIfAborted()
       if (event.type !== 'wiki') {
-        expanded.push(event)
+        expanded.push(rebaseEmbeddedLink(event, directoryFromOrigin))
         continue
       }
       const ref = parseWikiReference(event.text)
