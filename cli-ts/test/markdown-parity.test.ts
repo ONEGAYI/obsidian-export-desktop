@@ -49,6 +49,7 @@ async function matchesReports(t: TestContext, input: string, expected: [string, 
   const result = await checkVault({ ...traversal, source })
   assert.equal(result.broken, expected.filter(r => r[2] === 'missing-file').length)
   assert.deepEqual(result.reports.map(({kind, raw, status}) => [kind, raw, status.type]), expected)
+  return result
 }
 
 const exportsByRule = {
@@ -65,6 +66,17 @@ const exportsByRule = {
     ['[[literal\\]]]\n', '*literal\\*\\]\n'],
     ['[[literal\\]]\n', '*literal\\*\n'],
     ['[[literal]\\]\n', '*literal*\n'],
+  ],
+  'a standalone escaped closing bracket does not flow into inline syntax': [
+    ['[[a\\]*b*]]\n', '\\[\\[a\\]*b*\\]\\]\n'],
+    ['[[a\\]* b]]\n', '\\[\\[a\\]\\* b\\]\\]\n'],
+    ['[[a\\]*b]]\n', '\\[\\[a\\]\\*b\\]\\]\n'],
+    ['[[a\\]**b**]]\n', '\\[\\[a\\]**b**\\]\\]\n'],
+    ['[[a\\]`b`]]\n', '\\[\\[a\\]`b`\\]\\]\n'],
+    ['[[a\\]<i>b</i>]]\n', '\\[\\[a\\]<i>b</i>\\]\\]\n'],
+    ['[[a\\]~~b~~]]\n', '\\[\\[a\\]~~b~~\\]\\]\n'],
+    ['[[a\\]~~~b~~~]]\n', '*a\\]~~~b~~~*\n'],
+    ['[[a\\][inner]]\n', '\\[\\[a\\]\\[inner\\]\\]\n'],
   ],
   'callouts allow only whitespace after the marker line': [
     ['> [!NOTE]  \n> Body\n', '\n > [!NOTE]\n > Body\n'],
@@ -130,9 +142,7 @@ for (const [rule, examples] of Object.entries(exportsByRule)) {
 
 test('a link after an empty task keeps its source line after normalization', async t => {
   const markdown = '- [ ] \n\n  [letters](url)\n'
-  await matchesReports(t, markdown, [['markdown-link', 'url', 'missing-file']])
-  const { source } = await fixture(t, markdown)
-  const result = await checkVault({ ...traversal, source })
+  const result = await matchesReports(t, markdown, [['markdown-link', 'url', 'missing-file']])
   assert.equal(result.reports[0]?.line, 3)
 })
 
@@ -144,6 +154,21 @@ test('link checks recognize the same escaped wiki delimiters as export', async t
     ['wiki-link', 'other\\', 'missing-file'],
     ['wiki-link', 'a\\]b', 'missing-file'],
   ])
+})
+
+test('escaped closing brackets still belong to continuous reference text', async t => {
+  const cases: [string, [string, string, string][]][] = [
+    ['[[a\\]*b*]]\n', []],
+    ['[[a\\]* b]]\n', []],
+    ['[[a\\]b *c*]]\n', [['wiki-link', 'a\\]b *c*', 'missing-file']]],
+    ['[[a\\] *b*]]\n', [['wiki-link', 'a\\] *b*', 'missing-file']]],
+    ['[[a|`\\]*b*`]]\n', [['wiki-link', 'a|`\\]*b*`', 'missing-file']]],
+    ['[[a\\]~~~b~~~]]\n', [['wiki-link', 'a\\]~~~b~~~', 'missing-file']]],
+    ['[[a\\][$one](missing)]]\n', [['markdown-link', 'missing', 'missing-file']]],
+  ]
+  for (const [input, expected] of cases) {
+    await t.test(JSON.stringify(input), child => matchesReports(child, input, expected))
+  }
 })
 
 test('link checks scan inline HTML content but not HTML block bodies', async t => {
