@@ -11,6 +11,7 @@ on:
 
 jobs:
   package-cli:
+    if: github.ref_type == 'tag'
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
@@ -23,12 +24,8 @@ jobs:
         run: npm --prefix cli-ts ci --ignore-scripts
       - name: Build script archives
         env:
-          RELEASE_TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
-        shell: bash
-        run: |
-          args=(target/distrib)
-          if [[ -n "$RELEASE_TAG" ]]; then args+=("$RELEASE_TAG"); fi
-          node cli-ts/scripts/package-release.mjs "${args[@]}"
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: node cli-ts/scripts/package-release.mjs target/distrib "$RELEASE_TAG"
       - name: Upload CLI pairs and checksums
         uses: actions/upload-artifact@v4
         with:

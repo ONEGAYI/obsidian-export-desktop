@@ -70,3 +70,16 @@ test('invalid flags never start an operation and preflight failures only emit sc
   assert.deepEqual(missing.stdout, ['{"type":"schema","version":1}'])
   assert.deepEqual(missing.stderr, ['Error: No such file or directory: example'])
 })
+
+test('preflight diagnostics retain nested causes without repeating messages already present', async () => {
+  const failed = harness({ async exportVault() {
+    const denied = new Error('Permission denied')
+    const attributes = new Error('could not read attributes: Permission denied', { cause: denied })
+    throw new Error("Encountered an error while trying to walk 'vault'", { cause: attributes })
+  } })
+  assert.equal(await failed.run(['vault', 'out', '--progress=json']), 1)
+  assert.deepEqual(failed.stdout, ['{"type":"schema","version":1}'])
+  assert.deepEqual(failed.stderr, [
+    "Error: Encountered an error while trying to walk 'vault': could not read attributes: Permission denied",
+  ])
+})

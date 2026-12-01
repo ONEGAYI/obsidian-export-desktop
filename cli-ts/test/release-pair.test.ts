@@ -1,7 +1,7 @@
-import test from 'node:test'
+import test, { type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { chmod, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
+import { chmod, copyFile, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url'
 const root = fileURLToPath(new URL('../../', import.meta.url))
 const packer = join(root, 'cli-ts', 'scripts', 'package-release.mjs')
 const windows = process.platform === 'win32'
+const python = process.env.PYTHON || (windows ? 'python' : 'python3')
 const archives = [
   'x86_64-pc-windows-msvc.zip',
   'x86_64-unknown-linux-gnu.tar.xz',
@@ -32,6 +33,14 @@ function success(command: string, args: string[], options?: { cwd?: string; env?
   return result.stdout.trim()
 }
 
+function archiveFiles(archive: string) {
+  if (!archive.endsWith('.zip')) return success('tar', ['-tf', archive]).split(/\r?\n/)
+  return JSON.parse(success(python, [
+    '-c', 'import json, sys; from zipfile import ZipFile; print(json.dumps(ZipFile(sys.argv[1]).namelist()))',
+    archive,
+  ])) as string[]
+}
+
 test('an invalid release tag fails before writing any artifacts', async t => {
   const dest = await mkdtemp(join(tmpdir(), 'obsidian-release-tag-'))
   t.after(() => rm(dest, { recursive: true, force: true }))
@@ -39,6 +48,45 @@ test('an invalid release tag fails before writing any artifacts', async t => {
   assert.notEqual(result.status, 0)
   assert.match(result.stderr, /tag.*v0\.0\.0.*does not match.*v\d+\.\d+\.\d+/i)
   assert.deepEqual(await readdir(dest), [])
+})
+
+async function taggedCheckout(t: TestContext) {
+  const dir = await mkdtemp(join(tmpdir(), 'obsidian-release-checkout-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const cwd = join(dir, 'checkout')
+  const pkg = join(cwd, 'cli-ts')
+  const scripts = join(pkg, 'scripts')
+  await mkdir(scripts, { recursive: true })
+  const command = join(scripts, 'package-release.mjs')
+  await copyFile(packer, command)
+  await writeFile(join(pkg, 'package.json'), JSON.stringify({ version: expectedTag.slice(1) }))
+  await writeFile(join(scripts, 'build-cli.mjs'), "throw new Error('build should not run')\n")
+  const git = (...args: string[]) => success('git', args, { cwd })
+  git('init', '--quiet')
+  git('config', 'user.name', 'Release Test')
+  git('config', 'user.email', 'release-test@example.invalid')
+  git('add', '--all')
+  git('commit', '--quiet', '--no-gpg-sign', '-m', 'release fixture')
+  git('tag', '--no-sign', '--annotate', '-m', 'release fixture', expectedTag)
+  return { git, command, scripts, dest: join(dir, 'release') }
+}
+
+test('a tagged release refuses a different commit even if the CLI version matches', async t => {
+  const { git, command, dest } = await taggedCheckout(t)
+  git('commit', '--quiet', '--allow-empty', '--no-gpg-sign', '-m', 'different commit')
+  const result = run(process.execPath, [command, dest, expectedTag])
+  assert.equal(result.status, 1)
+  assert.match(result.stderr, /release tag .* does not point to HEAD/i)
+  await assert.rejects(readdir(dest), { code: 'ENOENT' })
+})
+
+test('a tagged release refuses working-tree changes before building', async t => {
+  const { command, dest, scripts } = await taggedCheckout(t)
+  await writeFile(join(scripts, 'build-cli.mjs'), "throw new Error('changed build should not run')\n")
+  const result = run(process.execPath, [command, dest, expectedTag])
+  assert.equal(result.status, 1)
+  assert.match(result.stderr, /clean checkout/i)
+  await assert.rejects(readdir(dest), { code: 'ENOENT' })
 })
 
 test('the checked-in release command creates matched runnerless artifacts and launches through PATH', async t => {
@@ -66,12 +114,13 @@ test('the checked-in release command creates matched runnerless artifacts and la
     if (name === 'source.tar.gz') continue
     const isZip = name.endsWith('.zip')
     const launcher = isZip ? 'obsidian-export.cmd' : 'obsidian-export'
-    const files = success('tar', ['-tf', archive]).split(/\r?\n/).sort()
+    const files = archiveFiles(archive).sort()
     assert.deepEqual(files, ['CHANGELOG.md', 'LICENSE', 'README.md', notices, launcher, script].sort(), name)
     if ((windows && !isZip) || (!windows && !name.endsWith(releaseTarget(process.platform, process.arch) + '.tar.xz'))) continue
 
     const unpacked = await mkdtemp(join(dir, '脚本路径 with space '))
-    success('tar', ['-xf', archive, '-C', unpacked])
+    if (isZip) success(python, ['-m', 'zipfile', '-e', archive, unpacked])
+    else success('tar', ['-xf', archive, '-C', unpacked])
     assert.doesNotMatch(await readFile(join(unpacked, notices), 'utf8'), /Node\.js is licensed for use as follows/)
     const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => key.toLowerCase() !== 'path'))
     const runLauncher = (args: string[], path: string) => {
