@@ -4,7 +4,7 @@ import { gfmFromMarkdown } from 'mdast-util-gfm'
 import { mathFromMarkdown } from 'mdast-util-math'
 import { gfm } from 'micromark-extension-gfm'
 import { math } from 'micromark-extension-math'
-import type { Blockquote, Definition, Nodes } from 'mdast'
+import type { Blockquote, Definition, Nodes, Paragraph } from 'mdast'
 import type { NoteAnalysis } from '../contracts.ts'
 import { displayWikiReference, parseWikiReference } from '../vault/references.ts'
 import { text, wrap, type Event, type Tag } from './events.ts'
@@ -24,7 +24,7 @@ export interface ParsedNote {
 }
 
 const nodeOffset = (node: Nodes, edge: 'start' | 'end' = 'start') => node.position?.[edge].offset ?? 0
-const alertPattern = /^\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\](?=\r?\n|$)/
+const alertPattern = /^\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\][ \t\f\v]*(?:\r\n|\r|\n|$)/i
 const isDefinition = (node: Nodes): node is Definition => node.type === 'definition'
 const codeFence = /^(\x60{3,}|~{3,})([^\r\n]*)/
 
@@ -113,57 +113,80 @@ function parseMarkdown(body: string): {
 
   function quote(node: Blockquote): Event[] {
     const first = node.children[0]
-    if (!first || first.type !== 'paragraph') return wrap({ kind: 'quote' }, emitAll(node.children))
+    if (!first || first.type !== 'paragraph') return wrap({ kind: 'quote' }, emitAll(node))
     const source = sourceOf(first)
     const alert = alertPattern.exec(source)
-    if (!alert) return wrap({ kind: 'quote' }, emitAll(node.children))
-    const tag: Tag = { kind: 'quote', alert: alert[1] as Tag['alert'] }
+    if (!alert) return wrap({ kind: 'quote' }, emitAll(node))
+    const tag: Tag = { kind: 'quote', alert: alert[1].toUpperCase() as Tag['alert'] }
     // For a recognized GFM alert the marker line belongs to the container,
     // not to its first paragraph. The AST retains it as ordinary inline text.
     const initial: Event[] = []
-    const cut = nodeOffset(first) + alert[0].length + (source[alert[0].length] === '\r' ? 2 : 1)
+    const cut = nodeOffset(first) + alert[0].length
     for (const child of first.children) {
       if (nodeOffset(child, 'end') <= cut) continue
       if (child.type === 'text' && nodeOffset(child) < cut) {
-        const tail = child.value.match(/^[^\n]*(?:\n|$)([\s\S]*)$/)?.[1] ?? ''
+        const tail = child.value.replace(/^[^\r\n]*(?:\r\n|\r|\n|$)/, '')
         initial.push(...emittedText(tail))
       } else {
-        initial.push(...emit(child))
+        initial.push(...emit(child, first.type))
       }
     }
-    const remaining = emitAll(node.children.slice(1))
+    const remaining = emitAll(node, node.children.slice(1))
     return wrap(tag, initial.length ? [...wrap({ kind: 'paragraph' }, initial), ...remaining] : remaining)
   }
 
-  function emitAll(nodes: readonly Nodes[]): Event[] {
-    return nodes.flatMap(emit)
+  function emitAll(parent: Nodes, nodes = childNodes(parent)): Event[] {
+    return nodes.flatMap(node => emit(node, parent.type))
   }
 
-  function emit(node: Nodes): Event[] {
+  function emptyTaskMarker(first: Nodes | undefined): boolean | undefined {
+    if (first?.type !== 'paragraph') return undefined
+    const match = /^\[([xX \t\f\v])\][ \t\f\v]*$/.exec(sourceOf(first))
+    // Unlike mdast's task extension, pulldown marks an empty checkbox
+    // when whitespace (including a newline) follows the closing bracket.
+    if (!match || !/[ \t\r\n\f\v]/.test(body.charAt(nodeOffset(first) + 3))) return undefined
+    return match[1].toLowerCase() === 'x'
+  }
+
+  function listParagraph(node: Paragraph, tight: boolean, afterTask: boolean): Event[] {
+    const first = node.children[0]
+    // The GFM AST can consume only CR after a task marker. Do not emit
+    // the LF half of that same line break as a new line of task text.
+    const start = first ? nodeOffset(first) : 0
+    const children = afterTask && first?.type === 'text' && first.value.startsWith('\n')
+      && body.slice(start - 1, start + 1) === '\r\n'
+      ? [...emittedText(first.value.slice(1), sourceOf(first).slice(1)), ...emitAll(node, node.children.slice(1))]
+      : emitAll(node)
+    return tight ? children : wrap({ kind: 'paragraph' }, children)
+  }
+
+  function emit(node: Nodes, parent: Nodes['type']): Event[] {
     const raw = sourceOf(node)
     switch (node.type) {
-      case 'root': return emitAll(node.children)
-      case 'paragraph': return wrap({ kind: 'paragraph' }, emitAll(node.children))
-      case 'heading': return wrap({ kind: 'heading', depth: node.depth }, emitAll(node.children))
+      case 'root': return emitAll(node)
+      case 'paragraph': return wrap({ kind: 'paragraph' }, emitAll(node))
+      case 'heading': return wrap({ kind: 'heading', depth: node.depth }, emitAll(node))
       case 'blockquote': return quote(node)
       case 'list': {
         const tight = !node.spread && !node.children.some(item => item.spread)
         const items = node.children.flatMap(item => {
           const parts: Event[] = []
-          if (item.checked !== null && item.checked !== undefined) parts.push({ type: 'task', checked: item.checked })
-          for (const child of item.children) {
-            const events = (child.type === 'paragraph' && tight)
-              ? emitAll(child.children)
-              : emit(child)
+          const emptyTask = item.checked == null ? emptyTaskMarker(item.children[0]) : undefined
+          const checked = item.checked ?? emptyTask
+          if (checked !== undefined) parts.push({ type: 'task', checked })
+          for (const child of item.children.slice(emptyTask === undefined ? 0 : 1)) {
+            const events = child.type === 'paragraph'
+              ? listParagraph(child, tight, item.checked != null && child === item.children[0])
+              : emit(child, item.type)
             parts.push(...events)
           }
           return wrap({ kind: 'item' }, parts)
         })
         return wrap({ kind: 'list', ...(node.ordered ? { ordinal: node.start ?? 1 } : {}) }, items)
       }
-      case 'emphasis': return wrap({ kind: 'emphasis' }, emitAll(node.children))
-      case 'strong': return wrap({ kind: 'strong' }, emitAll(node.children))
-      case 'delete': return wrap({ kind: 'strike' }, emitAll(node.children))
+      case 'emphasis': return wrap({ kind: 'emphasis' }, emitAll(node))
+      case 'strong': return wrap({ kind: 'strong' }, emitAll(node))
+      case 'delete': return wrap({ kind: 'strike' }, emitAll(node))
       case 'thematicBreak': return [{ type: 'rule' }]
       case 'break': return [{ type: 'hardBreak' }]
       case 'text': return emittedText(node.value, raw)
@@ -176,10 +199,11 @@ function parseMarkdown(body: string): {
         return wrap({ kind: 'codeBlock', ...(info !== undefined ? { info } : {}) }, value ? [text(value)] : [])
       }
       case 'html': {
-        // The parent determines whether HTML represents a Markdown block
-        // or inline content; a line-start token is a block in this parser.
-        const prefix = body.slice(body.lastIndexOf('\n', nodeOffset(node) - 1) + 1, nodeOffset(node))
-        const block = /^[ \t>]*$/.test(prefix) && !/^\s*<!--(?:[^-]|-(?!->))*-->\S/m.test(raw)
+        // The same mdast node type can be a block or part of a paragraph.
+        // A line-leading inline tag is not a block; the parent already
+        // encodes the parsed Markdown grammar.
+        const block = parent === 'root' || parent === 'blockquote' || parent === 'listItem'
+          || parent === 'footnoteDefinition'
         const endLine = nodeOffset(node, 'end')
         return block
           ? wrap({ kind: 'htmlBlock' }, [{ type: 'html', value: node.value + (body[endLine] === '\r' || body[endLine] === '\n' ? '\n' : '') }])
@@ -190,7 +214,7 @@ function parseMarkdown(body: string): {
         for (const [index, row] of node.children.entries()) {
           const cells: Event[] = []
           for (const cell of row.children.slice(0, node.align?.length ?? row.children.length)) {
-            cells.push(...wrap({ kind: 'cell' }, emitAll(cell.children)))
+            cells.push(...wrap({ kind: 'cell' }, emitAll(cell)))
           }
           while (cells.filter(x => x.type === 'start' && x.tag.kind === 'cell').length < (node.align?.length ?? 0)) {
             cells.push(...wrap({ kind: 'cell' }, []))
@@ -200,7 +224,7 @@ function parseMarkdown(body: string): {
         return wrap({ kind: 'table', alignments: node.align ?? [] }, rows)
       }
       case 'footnoteDefinition':
-        return wrap({ kind: 'footnote', id: node.label ?? node.identifier }, emitAll(node.children))
+        return wrap({ kind: 'footnote', id: node.label ?? node.identifier }, emitAll(node))
       case 'footnoteReference':
         return [{ type: 'footnoteRef', value: node.label ?? node.identifier }]
       case 'definition': return []
@@ -211,32 +235,38 @@ function parseMarkdown(body: string): {
       case 'imageReference': {
         const image = node.type === 'image' || node.type === 'imageReference'
         // Pulldown's GFM mode does not promote bare URLs or email text.
-        if (node.type === 'link' && !raw.startsWith('<') && !raw.startsWith('[')) return emitAll(node.children)
+        if (node.type === 'link' && !raw.startsWith('<') && !raw.startsWith('[')) return emitAll(node)
         const definition = 'identifier' in node ? definitions.get(node.identifier) : undefined
         const url = 'url' in node ? node.url : definition?.url ?? ''
         const title = 'title' in node ? node.title ?? '' : definition?.title ?? ''
-        markdownLinks.push({ destination: url, image, offset: nodeOffset(node) })
+        const angle = !image && raw.startsWith('<')
+        const literal = raw.slice(1, -1)
+        // mdast adds mailto: to angle email autolinks; Rust check
+        // classifies the literal address, not the synthesized target.
+        const destination = angle && url === 'mailto:' + literal ? literal : url
+        markdownLinks.push({ destination, image, offset: nodeOffset(node) })
         const tag: Tag = {
           kind: image ? 'image' : 'link',
           url,
           title,
-          linkKind: 'referenceType' in node ? (node.referenceType === 'full' ? 'reference' : node.referenceType) : (!image && raw.startsWith('<') ? 'angle' : 'inline'),
+          linkKind: 'referenceType' in node ? (node.referenceType === 'full' ? 'reference' : node.referenceType) : (angle ? 'angle' : 'inline'),
         }
         if ('label' in node) tag.id = node.label ?? node.identifier
         const label = rawAltText(raw)
-        const children = 'children' in node ? emitAll(node.children) : label === undefined ? emittedText(node.alt ?? '') : parseAlias(label, false)
+        const children = 'children' in node ? emitAll(node) : label === undefined ? emittedText(node.alt ?? '') : parseAlias(label, false)
         return wrap(tag, children)
       }
       case 'obsidianWiki': {
         const embed = raw.startsWith('!')
-        const lead = /^!?(?:\\?\[){2}/.exec(raw)?.[0].length ?? (embed ? 3 : 2)
-        return [{ type: 'wiki', text: raw.slice(lead, -2), embed, offset: nodeOffset(node) + lead }]
+        const lead = raw.startsWith('[[') ? 2 : 3
+        const tail = raw.endsWith(']\\]') ? 3 : 2
+        return [{ type: 'wiki', text: raw.slice(lead, -tail), embed, offset: nodeOffset(node) + lead }]
       }
-      default: return emitAll(childNodes(node))
+      default: return emitAll(node)
     }
   }
 
-  const events = emit(tree)
+  const events = emitAll(tree)
   return { events, markdownLinks, rawFrontmatter }
 }
 

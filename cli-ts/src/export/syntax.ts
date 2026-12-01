@@ -73,6 +73,32 @@ function enclosed(marker: number): Construct {
 const codeSpan = enclosed(96)
 const mathSpan = enclosed(36)
 
+const wikiEnd: Construct = {
+  partial: true,
+  tokenize(effects, ok, nok) {
+    function first(code: Code): State | undefined {
+      if (code !== 93) return nok(code)
+      effects.enter('obsidianLiteral')
+      effects.consume(code)
+      return afterFirst
+    }
+    function afterFirst(code: Code): State | undefined {
+      if (code === 92) {
+        effects.consume(code)
+        return second
+      }
+      return second(code)
+    }
+    function second(code: Code): State | undefined {
+      if (code !== 93) return nok(code)
+      effects.consume(code)
+      effects.exit('obsidianLiteral')
+      return ok
+    }
+    return first
+  },
+}
+
 // Let the Markdown parser decide which spans are inline syntax. A
 // sequence of brackets in code or HTML shouldn't become a wiki link.
 const wiki: Construct = {
@@ -91,30 +117,20 @@ const wiki: Construct = {
       return second
     }
     function second(code: Code): State | undefined {
-      if (code === 92) {
-        effects.consume(code)
-        return secondEscaped
-      }
-      return secondEscaped(code)
-    }
-    function secondEscaped(code: Code): State | undefined {
+      // Pulldown can emit an escaped first opening bracket as a separate
+      // event, but an escaped second opening bracket does not start a wiki.
       if (code !== 91) return nok(code)
       effects.consume(code)
       return body
     }
     function body(code: Code): State | undefined {
       if (code === null || LF(code)) return nok(code)
-      if (code === 93) {
-        if (!nonempty) return nok(code)
-        effects.consume(code)
-        return closing
-      }
+      if (code === 93) return effects.attempt(wikiEnd, finish, nok)(code)
       if (code === 96 || code === 36) {
         return effects.attempt(code === 96 ? codeSpan : mathSpan, literal, ordinary)(code)
       }
       if (code === 92) {
         effects.consume(code)
-        nonempty = true
         return escaped
       }
       return ordinary(code)
@@ -131,14 +147,15 @@ const wiki: Construct = {
     }
     function escaped(code: Code): State | undefined {
       if (code === null || LF(code)) return nok(code)
-      effects.consume(code)
-      return body
+      // Escaped right brackets are also wiki delimiters when paired;
+      // a lone escaped bracket stays in the verbatim reference body.
+      if (code === 93) return effects.attempt(wikiEnd, finish, ordinary)(code)
+      return ordinary(code)
     }
-    function closing(code: Code): State | undefined {
-      if (code !== 93) return nok(code)
-      effects.consume(code)
+    function finish(code: Code): State | undefined {
+      if (!nonempty) return nok(code)
       effects.exit('obsidianWiki')
-      return ok
+      return ok(code)
     }
     return opener
   },
