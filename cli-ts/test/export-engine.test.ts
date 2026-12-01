@@ -196,6 +196,120 @@ test('missing input does not emit start or create output; recursive export close
 
 
 
+test('frontmatter retains precise integers, decimal-like strings, and nested custom tags', async t => {
+  const sandbox = mkdtempSync(join(tmpdir(), 'obsidian-export-ts-yaml-values-'))
+  t.after(() => rmSync(sandbox, { recursive: true, force: true }))
+  const source = join(sandbox, 'source.md')
+  const destination = join(sandbox, 'out.md')
+  writeFileSync(source, [
+    '---',
+    'id: 9007199254740993',
+    'code: 00123',
+    'x: !custom test',
+    'largeDecimal: 1e20',
+    'smallDecimal: 1e-6',
+    'negativeZero: -0.0',
+    "nested: { values: [!custom 'quoted string', -01, 0x10] }",
+    '---',
+    'A note.',
+    '',
+  ].join('\n'))
+  const expected = [
+    '---',
+    'id: 9007199254740993',
+    "code: '00123'",
+    'x: !custom test',
+    'largeDecimal: 1e20',
+    'smallDecimal: 1e-6',
+    'negativeZero: -0.0',
+    'nested:',
+    '  values:',
+    '  - !custom quoted string',
+    "  - '-01'",
+    '  - 16',
+    '---',
+    '',
+    'A note.',
+    '',
+  ].join('\n')
+  if (oraclePath) {
+    const oracle = join(sandbox, 'rust.md')
+    const rust = spawnSync(oraclePath, ['--no-git', source, oracle], { encoding: 'utf8' })
+    assert.equal(rust.status, 0, rust.stderr)
+    assert.equal(readFileSync(oracle, 'utf8'), expected)
+  }
+  await exportVault(defaults(source, destination))
+  assert.equal(readFileSync(destination, 'utf8'), expected)
+})
+
+test('frontmatter keeps neighboring large integer keys distinct', async t => {
+  const sandbox = mkdtempSync(join(tmpdir(), 'obsidian-export-ts-yaml-keys-'))
+  t.after(() => rmSync(sandbox, { recursive: true, force: true }))
+  const source = join(sandbox, 'source.md')
+  const destination = join(sandbox, 'out.md')
+  const expected = '---\n9007199254740992: left\n9007199254740993: right\n---\n\nA note.\n'
+  writeFileSync(source, expected)
+  if (oraclePath) {
+    const oracle = join(sandbox, 'rust.md')
+    const rust = spawnSync(oraclePath, ['--no-git', source, oracle], { encoding: 'utf8' })
+    assert.equal(rust.status, 0, rust.stderr)
+    assert.equal(readFileSync(oracle, 'utf8'), expected)
+  }
+  await exportVault(defaults(source, destination))
+  assert.equal(readFileSync(destination, 'utf8'), expected)
+})
+
+test('frontmatter aliases preserve typed values and filter only plain strings even in never mode', async t => {
+  const sandbox = mkdtempSync(join(tmpdir(), 'obsidian-export-ts-yaml-aliases-'))
+  t.after(() => rmSync(sandbox, { recursive: true, force: true }))
+  const source = join(sandbox, 'source.md')
+  const destination = join(sandbox, 'out.md')
+  writeFileSync(source, [
+    '---',
+    'tags: [!custom private, &tag 00123, *tag]',
+    'values: { !!str id: !!float "4", data: &data [true, !type "0b11", 0b11], again: *data }',
+    '---',
+    'A note.',
+    '',
+  ].join('\n'))
+  const expected = [
+    '---',
+    'tags:',
+    '- !custom private',
+    "- '00123'",
+    "- '00123'",
+    'values:',
+    '  id: 4.0',
+    '  data:',
+    '  - true',
+    "  - !type '0b11'",
+    '  - 3',
+    '  again:',
+    '  - true',
+    "  - !type '0b11'",
+    '  - 3',
+    '---',
+    '',
+    'A note.',
+    '',
+  ].join('\n')
+  for (const frontmatter of ['auto', 'never'] as const) {
+    const expectedOutput = frontmatter === 'auto' ? expected : 'A note.\n'
+    if (oraclePath) {
+      const oracle = join(sandbox, 'rust.md')
+      const rust = spawnSync(oraclePath, [
+        '--no-git', '--skip-tags', 'private', '--only-tags', '00123', '--frontmatter', frontmatter, source, oracle,
+      ], { encoding: 'utf8' })
+      assert.equal(rust.status, 0, rust.stderr)
+      assert.equal(readFileSync(oracle, 'utf8'), expectedOutput)
+    }
+    await exportVault(defaults(source, destination, {
+      frontmatter, skipTags: ['private'], onlyTags: ['00123'],
+    }))
+    assert.equal(readFileSync(destination, 'utf8'), expectedOutput)
+  }
+})
+
 test('frontmatter parse errors report the rejected token and collection context', async t => {
   const sandbox = mkdtempSync(join(tmpdir(), 'obsidian-export-ts-yaml-'))
   t.after(() => rmSync(sandbox, { recursive: true, force: true }))
