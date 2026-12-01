@@ -7,6 +7,7 @@ import { join, relative, sep } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import type { ExportEvent, ExportOptions } from '../src/contracts.ts'
+import { checkVault } from '../src/check/index.ts'
 import { exportVault } from '../src/export/index.ts'
 
 const fixtureRoot = fileURLToPath(new URL('../../tests/testdata/', import.meta.url))
@@ -308,6 +309,104 @@ test('frontmatter aliases preserve typed values and filter only plain strings ev
     }))
     assert.equal(readFileSync(destination, 'utf8'), expectedOutput)
   }
+})
+
+const checkFrontmatter = (source: string) => checkVault({
+  source, ignoreFile: '.export-ignore', hidden: false, noGit: true,
+})
+
+test('frontmatter comment-only documents are empty mappings, not explicit nulls', async t => {
+  const sandbox = mkdtempSync(join(tmpdir(), 'obsidian-export-ts-yaml-empty-'))
+  t.after(() => rmSync(sandbox, { recursive: true, force: true }))
+  const source = join(sandbox, 'source.md')
+  writeFileSync(source, '---\n# comment only\n---\n\nA note.\n')
+  for (const frontmatter of ['auto', 'always'] as const) {
+    const destination = join(sandbox, frontmatter + '.md')
+    const expected = frontmatter === 'auto' ? 'A note.\n' : '---\n---\n\nA note.\n'
+    if (oraclePath) {
+      const oracle = join(sandbox, frontmatter + '.rust.md')
+      const rust = spawnSync(oraclePath, ['--no-git', '--frontmatter', frontmatter, source, oracle], { encoding: 'utf8' })
+      assert.equal(rust.status, 0, rust.stderr)
+      assert.equal(readFileSync(oracle, 'utf8'), expected)
+    }
+    await exportVault(defaults(source, destination, { frontmatter }))
+    assert.equal(readFileSync(destination, 'utf8'), expected)
+    assert.equal((await checkFrontmatter(destination)).broken, 0)
+  }
+  assert.equal((await checkFrontmatter(source)).broken, 0)
+  writeFileSync(source, '---\nnull\n---\n\nA note.\n')
+  if (oraclePath) {
+    const rust = spawnSync(oraclePath, ['--no-git', source, join(sandbox, 'null.rust.md')], { encoding: 'utf8' })
+    assert.equal(rust.status, 1, rust.stderr)
+    assert.match(rust.stderr, /expected a YAML mapping/)
+  }
+  await assert.rejects(exportVault(defaults(source, join(sandbox, 'null.md'))), /invalid type: unit, expected a YAML mapping/)
+  assert.equal((await checkFrontmatter(source)).reports[0]?.status.type, 'file-unreadable')
+})
+
+test('frontmatter rejects duplicate keys after resolving aliases and collection types', async t => {
+  const sandbox = mkdtempSync(join(tmpdir(), 'obsidian-export-ts-yaml-duplicate-'))
+  t.after(() => rmSync(sandbox, { recursive: true, force: true }))
+  const cases = [
+    { name: 'alias', yaml: '&key foo: first\n*key : second' },
+    { name: 'tags', yaml: 'name: &key tags\n*key : [first]\ntags: [second]' },
+    { name: 'sequence', yaml: '? [1, safe]\n: first\n? [1, safe]\n: second' },
+    { name: 'nested mapping', yaml: [
+      'outer:',
+      "  ? { left: [1], right: '1' }",
+      '  : first',
+      "  ? { right: '1', left: [1] }",
+      '  : second',
+    ].join('\n') },
+  ]
+  for (const [i, { name, yaml }] of cases.entries()) await t.test(name, async () => {
+    const source = join(sandbox, 'source-' + i + '.md')
+    const destination = join(sandbox, 'out-' + i + '.md')
+    writeFileSync(source, '---\n' + yaml + '\n---\n\nA note.\n')
+    if (oraclePath) {
+      const rust = spawnSync(oraclePath, ['--no-git', source, join(sandbox, 'rust-' + i + '.md')], { encoding: 'utf8' })
+      assert.equal(rust.status, 1, rust.stderr)
+      assert.match(rust.stderr, /duplicate/i)
+    }
+    await assert.rejects(exportVault(defaults(source, destination)), /duplicate|keys must be unique/i)
+    assert.ok(!readdirSync(sandbox).includes('out-' + i + '.md'))
+    const result = await checkFrontmatter(source)
+    assert.equal(result.reports[0]?.status.type, 'file-unreadable')
+  })
+})
+
+test('frontmatter readback distinguishes typed collection keys and resolves a valid tags key alias', async t => {
+  const sandbox = mkdtempSync(join(tmpdir(), 'obsidian-export-ts-yaml-key-types-'))
+  t.after(() => rmSync(sandbox, { recursive: true, force: true }))
+  const source = join(sandbox, 'source.md')
+  const destination = join(sandbox, 'out.md')
+  const readback = join(sandbox, 'readback.md')
+  writeFileSync(source, [
+    '---',
+    'name: &key tags',
+    '*key : [keep]',
+    '? [1]',
+    ': integer key',
+    "? ['1']",
+    ': string key',
+    '---',
+    '',
+    'A note.',
+    '',
+  ].join('\n'))
+  const opts = { onlyTags: ['keep'] }
+  await exportVault(defaults(source, destination, opts))
+  await exportVault(defaults(destination, readback, opts))
+  const file = readFileSync(destination, 'utf8')
+  assert.match(file, /integer key[\s\S]+string key/)
+  if (oraclePath) {
+    const oracle = join(sandbox, 'rust.md')
+    const rust = spawnSync(oraclePath, ['--no-git', '--only-tags', 'keep', source, oracle], { encoding: 'utf8' })
+    assert.equal(rust.status, 0, rust.stderr)
+    assert.equal(file, readFileSync(oracle, 'utf8'))
+  }
+  assert.equal(readFileSync(readback, 'utf8'), file)
+  assert.equal((await checkFrontmatter(destination)).broken, 0)
 })
 
 test('frontmatter parse errors report the rejected token and collection context', async t => {
