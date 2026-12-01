@@ -7,14 +7,17 @@
 
 ## 调用约定
 
-- GUI 以子进程方式启动 CLI，`--progress json` 开启机器可读输出。
+- Tauri 后端按自身 `PATH` 找到 Node，验证 `node --version` 符合
+  `cli-ts/.node-version` 后，用同一个绝对路径运行资源目录下的
+  `sidecar/obsidian-export.cjs`。未找到或版本不兼容时不启动边车。
+- CLI 依然是独立子进程，`--progress json` 开启机器可读输出。
 - stdout 只承载 JSON Lines 事件流（每行一个合法 JSON 对象）， stderr 承载
   人类可读的错误报告与提示。两者严格分流。
 - 退出码：`0` 成功；`1` 运行时错误（含部分文件失败、fail-fast 中止、
   stdout 管道提前关闭；check 语境下还含「发现失效链接」）；`2` 参数错误。
   不应出现其他退出码（含 panic 的 101——出现即缺陷，请反馈）。
-- 启动时建议先运行 `--version`（stdout 单行 `obsidian-export x.y.z`，
-  退出码 0）校验边车版本，再决定是否启用新事件字段。
+- Node 验证通过后，启动时用 CLI 的 `--version`（stdout 单行
+  `obsidian-export x.y.z`，退出码 0）探测边车。
 
 ## 事件流
 
@@ -145,8 +148,8 @@ GUI 的状态机因此可以单一判定：**收到 `end` 即本次运行终结*
 
 ### update 特有语义
 
-- **`--asset` 意图**：`cli`（默认）按编译期平台 triple 匹配
-  `obsidian-export-{triple}.` 前缀的 cargo-dist 产物（排除 `.sha256`
+- **`--asset` 意图**：`cli`（默认）按当前 Node 的系统和架构匹配
+  `obsidian-export-{triple}.` 前缀的完整版 CLI 压缩包（排除 `.sha256`
   副产物）；`desktop` 挑名字含 `setup` 的 `.exe`（NSIS 安装包）。桌面
   端编排时恒传 `--asset desktop` 并以 `--output` 指定系统临时目录。
 - **`--proxy` 双通道**（可选，`host:port` 或 `http://host:port`）：

@@ -1,15 +1,17 @@
 # Installation
 
-## Pre-built binaries
+## Download a release
 
-Pre-compiled CLI binaries, as well as the graphical desktop installer for Windows, are available at <https://github.com/ONEGAYI/obsidian-export-desktop/releases>
+Before installing or upgrading, install [Node.js 24 LTS](https://nodejs.org/en/download) and add it to `PATH`. Open a new terminal and check that `node --version` prints `v24.x.x`. Neither the desktop installer nor the CLI archive includes Node.
 
-The desktop app bundles the CLI as its sidecar: installing the desktop app is enough, a separate CLI install is only needed if you want to use it from a terminal.
+Choose an asset from [Releases](https://github.com/ONEGAYI/obsidian-export-desktop/releases):
+
+- **Windows desktop**: use the `*-setup.exe` or `.msi`. Both include the full CLI script, so no separate CLI download is needed. If Node is missing or unsupported, install the supported version, check `PATH`, and reopen the app.
+- **CLI**: extract the entire archive and run `.\obsidian-export.cmd --version` from PowerShell or `./obsidian-export --version` on Linux and macOS. Keep the launcher beside `obsidian-export.cjs`. To invoke the command from anywhere, add the extracted directory to `PATH`.
 
 ## Building from source
 
-When binary releases are unavailable for your platform, or you do not trust the pre-built binaries, then _obsidian-export_ can be compiled from source with relatively little effort.
-This is done through [Cargo], the official package manager for Rust, with the following steps:
+See the [build guide](docs/BUILD.md) for the TypeScript CLI and desktop app. If you need the original Rust CLI, you can still build it with [Cargo]:
 
 1. Install the Rust toolchain from <https://www.rust-lang.org/tools/install>
 2. Clone this repository
@@ -19,7 +21,7 @@ This is done through [Cargo], the official package manager for Rust, with the fo
 
 ## Upgrading from earlier versions
 
-If you downloaded a pre-built binary, upgrade by downloading the latest version to replace the old one — or let the CLI fetch it for you with `obsidian-export update --download`.
+The full CLI can fetch the archive with `obsidian-export update --download`; for Lite, download the new archive from Releases. Extract the entire archive. When migrating from the old standalone binary, remove the old executable from `PATH` so it does not take precedence over the new launcher.
 
 If you built from source, upgrade by pulling the latest changes and running `cargo install --path .` again.
 

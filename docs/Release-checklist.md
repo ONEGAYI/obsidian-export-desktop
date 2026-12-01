@@ -1,8 +1,8 @@
 # Release process
 
-推送 `vX.Y.Z` 标签会触发 Release 工作流，生成 TS CLI 两版与安装脚本，不自动公开
-Release。将附件和说明核对齐全后从草稿发布。`dist-workspace.toml` 的
-`allow-dirty = ["ci"]` 保留配对构建流程，不覆盖工作流。
+推送 `vX.Y.Z` 标签会触发 Release 工作流，生成两版 CLI、源码包及校验文件，不自动公开
+Release。桌面安装包和独立 CLI 都只附带应用代码，用户自行安装 Node.js。将附件和说明
+核对齐全后从草稿发布。
 
 ## 版本与变更登记
 
@@ -31,23 +31,22 @@ Release。将附件和说明核对齐全后从草稿发布。`dist-workspace.tom
       已由标签触发的任务不要
       重复 dispatch；确需补跑时，先查 `gh run list --workflow=release.yml -R ONEGAYI/obsidian-export-desktop`，
       再用 `gh workflow run release.yml --ref {{Tag}} -R ONEGAYI/obsidian-export-desktop`。
-- [ ] **构建同一标签的两版 CLI**：`cargo dist --version` 须与 `dist-workspace.toml` 的
-      `cargo-dist-version` 一致（0.30.0 起 Windows ZIP 使用 Deflate）。本地构建用与目标
-      一致的 Node 24 宿主先跑 `npm --prefix cli-ts ci --ignore-scripts`。完整版按常规运行
-      `cargo dist build --tag {{Tag}}`；这一路也生成安装脚本和源码包。
-      精简版在同一标签的独立检出设置 `OBSIDIAN_EXPORT_CLI_FLAVOR=lite`，运行
-      `cargo dist build --tag {{Tag}} --artifacts=local --target {{Triple}}`。使用
-      `node cli-ts/scripts/stage-lite.mjs {{LiteDistrib}} {{FullDistrib}} {{Triple}}`
-      收录并改名精简包，最后用 `--aggregate {{FullDistrib}}` 把精简包校验加入 `sha256.sum`。
-      CLI 安装器和更新器只选择完整版。
+- [ ] **构建同一标签的两版 CLI**：用 Node 24 和 Python 3.9+，在标签对应的干净检出中执行
+      `npm --prefix cli-ts ci --ignore-scripts`，再执行
+      `node cli-ts/scripts/package-release.mjs {{OutDir}} {{Tag}}`（输出目录须为空或不存在）。
+      一次生成各平台两版、
+      源码包、单文件校验与 `sha256.sum`。Windows ZIP 采用 Deflate，Unix 使用 tar.xz。
+      完整版的更新命令仍按平台选择完整版，精简版手工替换。旧的一键下载安装脚本不再生成，
+      用户直接解压发布压缩包。
 - [ ] **核对两版和桌面包**：两版解包后 `--version` 与标签一致，完整版有 `update`，
       精简版没有，两版都能导出和检查链接。从本次产物清单逐项选取附件；
-      确认包内包含 `THIRD_PARTY_NOTICES.txt`，并用目标平台实际运行二进制。
-      Linux GNU 需要打包所用 Node 运行时支持的系统，不能宣称支持 CentOS 7。
-      macOS Intel 的 Node 24 单文件应用不在上游支持范围；跑通独立可执行文件之前不挂该平台产物。
-      `target/distrib/` 可能残留历史版本，不要把整个目录上传。
-      安装脚本的下载地址应指向本 fork 的本次标签，而不是上游仓库。
-      桌面包用 `just desktop-build` 本地构建，保留完整版边车。用
+      确认 CLI 压缩包只含脚本、启动器和许可文件，桌面里的完整版边车是
+      `sidecar/obsidian-export.cjs`；两者都不含 Node 或旧的单文件 CLI 二进制。
+      在对应系统上用 PATH 中的 Node 运行启动器；桌面另验 Node 缺失和版本不兼容的提示。
+      从旧版做一次 NSIS 原地升级，确认安装目录不再留有旧的 obsidian-export.exe 边车。
+      Linux 取决于用户的 Node 24 是否支持当地系统，不承诺 CentOS 7 兼容。
+      使用本次构建的输出目录，避免把旧的内置运行时产物上传。
+      桌面包用 `just desktop-build` 本地构建。用
       `pnpm -C desktop run release -- {{Tag}} --dry-run` 核对 NSIS 和 MSI 的版本及文件名；
       草稿就绪后可去掉 `--dry-run` 上传这批已构建的文件，不必通过 `just desktop-release` 再构建一次。
 - [ ] **准备 Release 正文**：使用[发布说明模板](Release-notes-template.md)，保留完整版本
@@ -56,12 +55,8 @@ Release。将附件和说明核对齐全后从草稿发布。`dist-workspace.tom
 - [ ] **两版到齐才公开**：手动路径先核对远端标签，再创建或复用草稿。
       新建草稿用 `gh release create {{Tag}} --verify-tag --draft --notes-file "{{NotesFile}}" -R ONEGAYI/obsidian-export-desktop`，
       只上传本次列出的附件。逐项对照草稿附件与说明：CLI 每个上架的平台都同时有完整版
-      和精简版，另有本次声明的桌面安装包、安装脚本、源码及校验文件。确认后再公开草稿
+      和精简版，另有本次声明的桌面安装包、源码及校验文件。确认后再公开草稿
       （`gh release edit {{Tag}} --draft=false -R ONEGAYI/obsidian-export-desktop`）。
-- [ ] **Runner 延迟时按平台补齐**：常规目标为 `dist-workspace.toml` 中的四个平台。
-      若确认允许分批且该 Release 可追加资产，首批可先公开已收齐两版的 Windows x64；
-      macOS/Linux 可后补；先收齐同一平台的两包，再同批上传并更新附件说明与校验。
-      不允许追加的 Release 在草稿中收齐计划内平台后再公开。
 
 > 注意：在本仓库目录下 gh 无默认 repo 时会解析到 upstream，查/传 fork 的
 > release 一律带 `-R ONEGAYI/obsidian-export-desktop`。

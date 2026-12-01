@@ -3,12 +3,7 @@
 _obsidian-export_ 的主接口是 `obsidian-export` CLI 命令。
 作为文本界面程序，它需要在终端或 Windows PowerShell 中运行。
 
-这里假定你对命令行界面有基本了解，并且在使用 `cargo` 安装后已正确配置 `PATH`。
-运行 `obsidian-export --version` 应当打印出版本号，而不是报某种错误。
-
-> 如果你下载了预编译二进制但没有放到 `PATH` 引用的位置（例如留在了「下载」目录），就需要提供二进制的完整路径。
->
-> 例如 Mac/Linux 上的 `~/Downloads/obsidian-export --version`，或 Windows（PowerShell）上的 `~\Downloads\obsidian-export --version`。
+将解压后的目录加入 `PATH` 后，运行 `obsidian-export --version` 应显示 CLI 版本。不加 `PATH` 也可以在解压目录直接运行：Windows 上用 `.\obsidian-export.cmd --version`，Linux 和 macOS 上用 `./obsidian-export --version`。
 
 ## 导出笔记
 
@@ -79,7 +74,7 @@ obsidian-export check /path/to/my-obsidian-vault
 obsidian-export update
 ```
 
-追加 `--download` 可同时下载产物——默认为 CLI 二进制，加 `--asset desktop` 则下载 Windows 桌面端安装包——落盘到临时下载目录（可用 `--output` 改写）。
+追加 `--download` 可同时下载产物，默认为完整版 CLI 压缩包，加 `--asset desktop` 则下载 Windows 桌面端安装包。默认保存到临时下载目录，可用 `--output` 指定其他位置。
 无论有无更新，检查本身退出码均为 0；脚本可解析 `--progress json` 的机器可读事件流来处理结果。
 
 传入 `--proxy host:port`（或 `http://host:port`）可让更新走 HTTP 代理：检测**优先直连**，仅当直连失败时经代理重试一次（匿名 GitHub API 限额按 IP 计，共享代理出口的免费额度很容易被耗尽——能直连拿到就绝不消耗它）；下载则恒经代理。

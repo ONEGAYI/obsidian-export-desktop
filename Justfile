@@ -14,7 +14,7 @@ rustfmt_toolchain := "nightly-2026-08-20"
 # because Windows PowerShell 5.1 has no `&&`.
 set windows-shell := ["powershell.exe", "-NoProfile", "-Command"]
 
-# Build the CLI and copy it into the desktop app's sidecar location
+# Build the Full CLI script and stage it as a desktop resource
 desktop-sync-sidecar:
     pnpm -C desktop run sync-sidecar
 
@@ -39,7 +39,7 @@ desktop-test:
     cargo test --manifest-path desktop/src-tauri/Cargo.toml
 
 # Clean build artifacts and dependencies.
-# Scope: target (root cargo build) | desktop (desktop build + node_modules + dist) | sidecar (synced binaries) | all
+# Scope: target (root cargo build) | desktop (desktop build + node_modules + dist) | sidecar (synced CLI resources) | all
 clean scope:
     @if ("{{scope}}" -notin @("target", "desktop", "sidecar", "all")) { Write-Error "unknown scope '{{scope}}' - expected target | desktop | sidecar | all" }
     @if ("{{scope}}" -in @("target", "all")) { if (Test-Path target) { Remove-Item -Recurse -Force target; "removed target/" } }
@@ -87,7 +87,7 @@ set-version version:
         desktop/package.json desktop/src-tauri/tauri.conf.json
 
     # Patch both lockfiles in place instead of running cargo: the desktop
-    # workspace's build script requires the synced sidecar binary, so even
+    # workspace's build script requires the synced sidecar resources, so even
     # `cargo check` there fails on a fresh checkout. A lock's `version` line
     # sits directly under its package name, which is a unique anchor.
     sed -i -E "/^name = \"obsidian-export\"$/,+1 s/^version = \"[^\"]+\"/version = \"${VERSION}\"/" Cargo.lock

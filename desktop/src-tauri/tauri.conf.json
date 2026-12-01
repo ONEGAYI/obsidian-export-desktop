@@ -28,8 +28,10 @@
   "bundle": {
     "active": true,
     "targets": "all",
-    "externalBin": ["binaries/obsidian-export"],
-    "resources": ["binaries/THIRD_PARTY_NOTICES.txt"],
+    "resources": {
+      "binaries/obsidian-export.cjs": "sidecar/obsidian-export.cjs",
+      "binaries/THIRD_PARTY_NOTICES.txt": "sidecar/THIRD_PARTY_NOTICES.txt"
+    },
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
@@ -39,7 +41,8 @@
     ],
     "windows": {
       "nsis": {
-        "installerIcon": "icons/icon.ico"
+        "installerIcon": "icons/icon.ico",
+        "installerHooks": "installer-hooks.nsh"
       }
     }
   }

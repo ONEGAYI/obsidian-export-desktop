@@ -1,6 +1,6 @@
 # Desktop app
 
-A graphical desktop app is available alongside the CLI. It wraps the exact same exporter: the GUI bundles the `obsidian-export` CLI as a sidecar process and shows its progress live, so anything the CLI can export, the desktop app can too.
+A graphical desktop app is available alongside the CLI. It uses the same exporter and shows its progress live. The installer includes the full CLI script, and the app runs it with [Node.js 24 LTS](https://nodejs.org/en/download) from `PATH`. When Node is missing or unsupported, the app opens and explains how to fix it.
 
 Features include:
 

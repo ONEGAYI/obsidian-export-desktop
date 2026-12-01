@@ -193,10 +193,9 @@
           "kind": "file",
           "desc": "Renovate 依赖更新机器人配置",
           "detail": [
-            "extends best-practices + schedule:monthly + group:linters；customManagers regex 管理 rust-toolchain.toml 与 Justfile 中 towncrier 版本；rust 依赖发布满 3 天自动合并；pulldown-cmark* 成组更新；ignorePaths 排除自动生成的 release.yml。"
+            "按月维护依赖：regex 管理 Rust 工具链和 Justfile 中的 towncrier 版本；Rust 新版本满 3 天可自动合并，pulldown-cmark 依赖集分组更新。"
           ],
           "rel": [
-            ".github/workflows/release.yml",
             "Justfile",
             "rust-toolchain.toml"
           ],
@@ -208,7 +207,7 @@
           "kind": "dir",
           "desc": "CI 工作流目录",
           "detail": [
-            "ci（测试矩阵）、publish-crate（可复用发布）、release（cargo-dist 发布）三个 workflow。"
+            "CI 测试矩阵、可复用的 Cargo 发布任务，以及生成独立 CLI 附件的 Release 工作流。"
           ],
           "tags": [
             "ci"
@@ -218,7 +217,7 @@
               "kind": "file",
               "desc": "CI 测试工作流",
               "detail": [
-                "push 触发的检查：Rust 缓存预热、格式/测试/clippy、依赖审计、pre-commit、tarpaulin 及桌面构建与测试。Windows 除默认测试外，以 --no-default-features 验证精简 CLI 的契约。"
+                "回归根 Rust CLI，并在 Windows 和 Linux 上校验 TypeScript CLI、发布压缩包及与 Rust 的行为差分。Windows 桌面任务先同步完整版脚本和许可证，再构建前端并运行桌面测试。"
               ],
               "rel": [
                 ".github/actions/setup-ci/action.yaml",
@@ -233,11 +232,10 @@
               "kind": "file",
               "desc": "可复用发布到 crates.io 工作流",
               "detail": [
-                "仅 workflow_call 触发，输入 dist 清单 JSON；checkout + setup-ci 后携 CARGO_REGISTRY_TOKEN 执行 cargo publish；由 release.yml 的 custom-publish-crate job 调用。"
+                "保留的 workflow_call 入口：由调用方传入 dist 清单并提供 CARGO_REGISTRY_TOKEN 以发布 Rust crate；当前 TypeScript CLI Release 工作流不调用。"
               ],
               "rel": [
-                ".github/workflows/release.yml",
-                "dist-workspace.toml"
+                "Cargo.toml"
               ],
               "tags": [
                 "ci"
@@ -247,11 +245,11 @@
               "kind": "file",
               "desc": "双版本发布产物工作流",
               "detail": [
-                "由 dist 生成后手工修补：tag 匹配 v*.*.*，并保留 workflow_dispatch 补跑入口；安装版本与 dist-workspace.toml 同步。job 链：plan → build-local-artifacts（平台矩阵）→ build-global-artifacts → host（gh release 创建）→ custom-publish-crate → announce；权限 contents:write。"
+                "推送 v*.*.* 或手动触发时，在同一检出构建需要系统 Node 的完整版和精简版 CLI 脚本包，以及源码包和校验文件。只上传 Actions 产物，不创建或公开 Release。"
               ],
               "rel": [
-                ".github/workflows/publish-crate.yml",
-                "dist-workspace.toml"
+                "cli-ts",
+                "docs/Release-checklist.md"
               ],
               "tags": [
                 "ci"
@@ -475,10 +473,9 @@
       "kind": "file",
       "desc": "主 crate 清单（lib+bin）",
       "detail": [
-        "根 crate obsidian-export（Rust MSRV 1.87、edition 2018、resolver 2），含库与 CLI。默认 update feature 启用 ureq；--no-default-features 构建无更新网络栈的精简版。正则保留 std、perf、unicode-gencat；[profile.dist] 的 ThinLTO 与大小优化供独立 CLI 和桌面边车共用。桌面端另有独立 workspace。"
+        "根 Rust 库与 CLI 的清单；update feature 和体积配置保留给源码安装及迁移差分，桌面及 GitHub CLI 附件使用 cli-ts。"
       ],
       "rel": [
-        "dist-workspace.toml",
         "src/lib.rs",
         "src/main.rs"
       ],
@@ -544,6 +541,13 @@
     "cli-ts": {
       "kind": "dir",
       "desc": "TS 导出引擎与 CLI",
+      "detail": [
+        "共享导出与链接检查模块。桌面端和独立 CLI 读 .node-version 作为 Node 大版本要求；scripts/package-release.mjs 生成平台配对的完整和精简脚本包，不分发运行时。"
+      ],
+      "rel": [
+        "desktop/src-tauri/src/node_runtime.rs",
+        "docs/BUILD.md"
+      ],
       "tags": [
         "sidecar"
       ],
@@ -771,14 +775,31 @@
                 "ci"
               ]
             },
-            "sync-sidecar.mjs": {
+            "sidecar-bundle.check.mjs": {
               "kind": "file",
-              "desc": "构建 CLI 并同步为 Tauri 边车",
+              "desc": "桌面打包与迁移契约测试",
               "detail": [
-                "纯 Node 跨终端脚本：rustc -vV 读取 host triple，仓库根 cargo build --profile dist --bin obsidian-export，把 target/dist 产物复制到 desktop/src-tauri/binaries/obsidian-export-<triple>[.exe]；由 pnpm sync-sidecar 调用。"
+                "验证打包仅使用 CLI 脚本和第三方声明，NSIS 原地升级安装后清理旧 EXE 边车。由 pnpm -C desktop test 调用。"
               ],
               "rel": [
-                "desktop/src-tauri/binaries",
+                "desktop/src-tauri/installer-hooks.nsh",
+                "desktop/src-tauri/tauri.conf.json"
+              ],
+              "tags": [
+                "sidecar",
+                "tauri",
+                "test"
+              ]
+            },
+            "sync-sidecar.mjs": {
+              "kind": "file",
+              "desc": "同步完整版边车脚本和声明",
+              "detail": [
+                "构建完整版 CLI，复制 obsidian-export.cjs 和第三方声明到 Tauri 资源的暂存目录。由 pnpm sync-sidecar 调用，不探测 Rust target 或打包 Node。"
+              ],
+              "rel": [
+                "cli-ts",
+                "desktop/src-tauri/tauri.conf.json",
                 "Justfile"
               ],
               "tags": [
@@ -1447,7 +1468,7 @@
           "kind": "dir",
           "desc": "Tauri Rust 后端",
           "detail": [
-            "桌面端 Rust 后端：自持 [workspace] 与独立 Cargo.lock，不影响根 crate 与 cargo-dist；边车进程编排（spawn/事件流/取消）所在地。"
+            "Tauri Rust 后端，独立 Cargo workspace。使用已安装的 Node 启动资源中的 TypeScript CLI，编排导出、检查、更新和取消。"
           ],
           "tags": [
             "rust",
@@ -1498,9 +1519,9 @@
             },
             "binaries": {
               "kind": "dir",
-              "desc": "边车二进制落位目录（不入库）",
+              "desc": "边车脚本资源暂存目录",
               "detail": [
-                "被根 .gitignore 忽略、构建时生成的落位目录：desktop/scripts/sync-sidecar.mjs 把 obsidian-export CLI 产物按 Tauri 约定命名 obsidian-export-<target-triple>[.exe] 复制到此，供 externalBin 捆绑；just clean scope=sidecar 会删除它；改动 CLI 后必须重跑同步。"
+                "被根 .gitignore 忽略。同步脚本把完整版 CJS 和第三方声明复制到此，Tauri 将这两个指定文件放到 sidecar/ 资源目录。"
               ],
               "rel": [
                 "desktop/scripts/sync-sidecar.mjs",
@@ -1542,7 +1563,7 @@
                   "kind": "file",
                   "desc": "主窗口权限能力声明",
                   "detail": [
-                    "identifier default，作用于 windows:[main]。权限：core:default、opener:default、dialog:default、窗口操作（minimize/toggle-maximize/close/start-dragging，配合无边框窗口），及受限的 shell:allow-execute——仅允许执行 name=binaries/obsidian-export 的 sidecar（sidecar:true, args:true），边车是唯一可执行的外部程序。"
+                    "主窗口仅使用 core、opener、dialog 以及窗口操作权限；进程启动由 Rust 后端负责。"
                   ],
                   "rel": [
                     "desktop/src-tauri/src/sidecar.rs",
@@ -1599,9 +1620,24 @@
               ],
               "children": {}
             },
+            "installer-hooks.nsh": {
+              "kind": "file",
+              "desc": "升级时清理旧版边车",
+              "detail": [
+                "NSIS 原地更新不会运行旧卸载器；安装后只删除应用安装根目录里旧版附带的 obsidian-export.exe。"
+              ],
+              "rel": [
+                "desktop/src-tauri/tauri.conf.json"
+              ],
+              "tags": [
+                "config",
+                "sidecar",
+                "tauri"
+              ]
+            },
             "src": {
               "kind": "dir",
-              "desc": "后端源码（4 个模块）",
+              "desc": "桌面后端源码",
               "detail": [
                 "main（bin 薄壳）、lib（Builder 装配）、sidecar（编排核心）、events（事件解析）。"
               ],
@@ -1655,16 +1691,32 @@
                     "tauri"
                   ]
                 },
+                "node_runtime.rs": {
+                  "kind": "file",
+                  "desc": "查找和校验系统 Node",
+                  "detail": [
+                    "只在桌面进程的绝对 PATH 目录中按顺序查找系统 Node，按 cli-ts/.node-version 验证正式版本，并给出缺失或版本不兼容的诊断。"
+                  ],
+                  "rel": [
+                    "cli-ts",
+                    "desktop/src-tauri/src/sidecar.rs"
+                  ],
+                  "tags": [
+                    "rust",
+                    "sidecar",
+                    "tauri"
+                  ]
+                },
                 "sidecar.rs": {
                   "kind": "file",
                   "desc": "CLI 边车进程编排核心",
                   "detail": [
-                    "spawn 捆绑的 obsidian-export 边车（--progress json），自身不含转换逻辑。#[tauri::command]：check_sidecar（--version 握手）、start_export（路径解析 + keep_root_folder 目的地解析 + build_args + spawn，返回实际目标路径）、start_check（链接检查子命令，build_check_args）、cancel_export（kill）、export_running、start_update（--asset desktop + 可选 --proxy 转发，validate_update_proxy 快速拒绝含空白/控制字符的值）、run_installer（校验路径后以 NSIS /S /UPDATE /R 静默安装，spawn 成功延迟 400ms 退出应用让安装器原地覆盖并自动重启）。核心类型：ExportState（Mutex<Option<CommandChild>>，导出/检查/更新共用槽位）、ExportOptions（camelCase 反序列化，仅非默认值转 CLI flag）、resolve_destination、StreamDialect（Export/Check/Update 三方言决定解析函数与前端事件通道）、pump_sidecar（按字节缓冲到完整行再 lossy 解码防 UTF-8 截断，转发事件，Terminated 时释放槽位并 emit {code,stderr}）。含大量单元测试。"
+                    "用同一个已验证的系统 Node 路径启动资源目录的完整版 CLI。Tauri 命令处理版本握手、导出及落点预览、链接检查、更新和取消；共用子进程槽，逐行转发 JSONL 事件及 stderr，按结果释放槽位。桌面更新选择 NSIS 并静默原地升级。"
                   ],
                   "rel": [
                     "desktop/src-tauri/src/events.rs",
-                    "docs/sidecar-events.md",
-                    "src/main.rs"
+                    "desktop/src-tauri/src/node_runtime.rs",
+                    "docs/sidecar-events.md"
                   ],
                   "tags": [
                     "rust",
@@ -1678,11 +1730,11 @@
               "kind": "file",
               "desc": "Tauri 应用与打包配置",
               "detail": [
-                "productName Obsidian Export、identifier dev.suian.obsidian-export；build 走 pnpm dev/build，devUrl localhost:1420，frontendDist ../dist；主窗口 760x520（min 560x480）、decorations:false 无边框、csp:null；bundle targets all，externalBin [binaries/obsidian-export] 声明捆绑边车，多尺寸 icon 列表与 NSIS installerIcon。"
+                "定义应用标识、Vite 开发与构建入口、窗口和图标；bundle.resources 仅映射完整版 CJS 和第三方声明到 sidecar/，NSIS 使用升级清理钩子。"
               ],
               "rel": [
-                "desktop/src-tauri/binaries",
-                "desktop/src-tauri/capabilities/default.json"
+                "desktop/scripts/sync-sidecar.mjs",
+                "desktop/src-tauri/installer-hooks.nsh"
               ],
               "tags": [
                 "config",
@@ -1733,21 +1785,6 @@
           ]
         }
       }
-    },
-    "dist-workspace.toml": {
-      "kind": "file",
-      "desc": "cargo-dist 发布工作区配置",
-      "detail": [
-        "members 仅 [cargo:.]（桌面端不在 dist 范围）。cargo-dist 0.30.0 以 Deflate 压缩 Windows ZIP；GitHub CI 构建 Linux x64、macOS ARM64/x64、Windows x64 四个目标，macOS 显式指定 runner。installers shell/powershell，install-path CARGO_HOME，publish-jobs [./publish-crate]，无 updater；allow-dirty = [ci] 保留 release.yml 的手工 tag 触发规则。"
-      ],
-      "rel": [
-        ".github/workflows/release.yml",
-        "Cargo.toml"
-      ],
-      "tags": [
-        "ci",
-        "config"
-      ]
     },
     "docs": {
       "kind": "dir",
@@ -2113,9 +2150,10 @@
           "kind": "file",
           "desc": "发布流程检查清单",
           "detail": [
-            "维护者操作清单：CalVer 与 towncrier、标签与唯一发布入口、CLI 双版本源码构建、Windows 桌面包、草稿逐项核对与按平台配对上架；不进 README 生成列表。"
+            "从版本登记、产物构建和新旧版验证到草稿发布的检查清单。保持完整和精简配对，确认所有产物不含 Node。"
           ],
           "rel": [
+            ".github/workflows/release.yml",
             "docs/Release-notes-template.md"
           ],
           "tags": [
@@ -2126,7 +2164,7 @@
           "kind": "file",
           "desc": "双版本发布说明与附件模板",
           "detail": [
-            "约定同一标签下完整版和精简版 CLI 的配对、命名和校验；可复制正文包含完整版本 CHANGELOG 占位及逐项解释平台包、桌面安装包、安装脚本、源码包与校验文件的「下载与附件」章节。"
+            "同标签下完整／精简 CLI 成对发布的说明模板。顶部标明桌面和 CLI 需要系统 Node，并逐项说明平台包、桌面安装包、源码包和校验文件。"
           ],
           "rel": [
             "docs/Release-checklist.md"

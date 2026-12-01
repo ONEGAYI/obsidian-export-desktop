@@ -8,9 +8,10 @@
 | 工具 | 版本 | 说明 |
 |------|------|------|
 | Rust | 1.98（以 `rust-toolchain.toml` 固定为准） | rustup 会自动安装指定版本 |
-| Node.js | 24 | 构建、测试及打包成独立边车；终端用户无需安装 Node |
+| Node.js | 24.x（见 `cli-ts/.node-version`） | 构建、测试，以及运行桌面和 CLI；必须在 `PATH` 中 |
 | pnpm | ≥ 9 | 桌面端前端依赖管理与命令入口 |
 | just | 1.53.x | 常用任务入口（见下文 Windows 注意事项） |
+| Python | ≥ 3.9 | 生成和验证独立 CLI 发布压缩包 |
 | uvx | 可选 | 仅发布 CHANGELOG 时需要（towncrier） |
 
 首次构建时安装 CLI 和桌面依赖：
@@ -39,13 +40,13 @@ npm --prefix cli-ts test
 更新命令及其网络依赖，保留导出、链接检查和 JSON 事件。
 
 ```bash
-npm --prefix cli-ts run build:cli -- --binary all
+npm --prefix cli-ts run build:cli -- all
 ```
 
-两版分别输出到 `cli-ts/out/full/` 和 `cli-ts/out/lite/`，Windows 文件名带 `.exe`。
-不传 `--binary` 时只生成可用 Node 启动的 `.cjs`，用于开发与差分；独立二进制内嵌
-Node 运行时。Node 24 的 Linux x64 GNU 二进制需要 glibc 2.28 和 Linux 4.18 或更高，
-不能当作 CentOS 7 的静态 musl 包。
+两版分别输出到 `cli-ts/out/full/` 和 `cli-ts/out/lite/`，都包含
+`obsidian-export.cjs` 和第三方声明。可以直接用
+`node cli-ts/out/full/obsidian-export.cjs --version` 验证。发布压缩包还包含启动器，
+不包含 Node.js。Linux 需要装有适用于本机的 Node 24，不承诺兼容 CentOS 7。
 不要把精简版替换到桌面安装包的边车位置，否则桌面端的更新功能无法工作。
 
 `--preserve-mtime` 通过 Node 文件系统接口复制修改时间。若工作流要求 NTFS 的
@@ -63,19 +64,20 @@ Windows 将对照二进制路径写作 `target/dist/obsidian-export.exe`。
 
 ## 桌面端（Tauri）
 
-桌面端采用「桌面端 + 边车」架构：GUI 不实现任何转换逻辑，启动时把
-`obsidian-export` CLI 作为子进程（sidecar）调用，消费其
+桌面端采用「桌面端 + 边车」架构：GUI 不实现任何转换逻辑。Tauri 后端从自身
+`PATH` 查找并验证 Node 24，再用它将附带的 CLI 脚本作为子进程启动，消费其
 `--progress json` 事件流（契约见 [sidecar-events.md](sidecar-events.md)）。
+找不到 Node 或版本不符时，应用仍能打开，但不能执行导出、链接检查和更新。
 
 ### 日常开发
 
 ```bash
-just desktop-dev     # 同步边车二进制并以 dev 模式启动应用
+just desktop-dev     # 同步边车脚本并以 dev 模式启动应用
 ```
 
-`desktop-dev` 会先执行 `desktop-sync-sidecar`：构建与独立 CLI 同源的完整版，
-再从 `cli-ts/out/full/` 按当前平台 triple 复制到
-`desktop/src-tauri/binaries/obsidian-export-<triple>[.exe]`。
+`desktop-dev` 会先执行 `desktop-sync-sidecar`：构建完整版 CLI 脚本和第三方声明，
+从 `cli-ts/out/full/` 复制到 `desktop/src-tauri/binaries/`，由 Tauri 放进
+应用资源的 `sidecar/` 子目录。
 **改动 CLI 代码后需重启 dev 会话才会生效**（同步只发生在启动时）。
 
 ### 测试与打包
@@ -99,7 +101,7 @@ just desktop-build   # 同步边车并打包正式版安装包（输出见 deskt
 清理 `sidecar` 或 `desktop` 后，下次 `just desktop-dev` 会自动重建所需产物。
 
 `desktop/src-tauri` 是独立的 cargo workspace（自持 `[workspace]`），与根
-crate 的构建、cargo-dist 发布流水线互不影响。
+crate 的构建和 CLI 发布流水线互不影响。
 
 ### 替换应用图标
 
@@ -137,7 +139,7 @@ pnpm -C desktop tauri icon <图标路径.png>
 完整清单见 [Release-checklist.md](Release-checklist.md)，要点：
 
 1. `changelog.d/` 下按 towncrier 片段类型追加变更说明；
-2. `just set-version <X.Y.Z>` 一次对齐六处版本（CalVer `YY.MM.PATCH`）；
+2. `just set-version <X.Y.Z>` 对齐 Rust、桌面端和 TS CLI 的版本（CalVer `YY.MM.PATCH`）；
 3. `uvx towncrier==24.8.0 build --version <版本> --yes` 生成 CHANGELOG；
 4. `bash docs/generate.sh` 重新生成 README；
 5. 提交并打 tag（`just make-new-release` 在 Git Bash 下不可用，等价分步
@@ -145,9 +147,8 @@ pnpm -C desktop tauri icon <图标路径.png>
 
 ### 上传桌面安装包
 
-release 已创建后（v26.9.0 起 tag 推送会自动触发 release workflow 建出
-release，等它跑完；勿在 tag 已触发时再手动 dispatch，会产生重复 run），
-一条命令完成桌面安装包的构建、改名与上传：
+推标签只会启动 CLI 产物构建，不会新建或公开 Release。按发布清单建好草稿后，
+一条命令可完成桌面安装包的构建、改名和上传：
 
 ```powershell
 just desktop-release vX.Y.Z

@@ -37,16 +37,18 @@ It supports most but not all of Obsidian's Markdown flavor.
 
 # Installation
 
-## Pre-built binaries
+## Download a release
 
-Pre-compiled CLI binaries, as well as the graphical desktop installer for Windows, are available at <https://github.com/ONEGAYI/obsidian-export-desktop/releases>
+Before installing or upgrading, install [Node.js 24 LTS](https://nodejs.org/en/download) and add it to `PATH`. Open a new terminal and check that `node --version` prints `v24.x.x`. Neither the desktop installer nor the CLI archive includes Node.
 
-The desktop app bundles the CLI as its sidecar: installing the desktop app is enough, a separate CLI install is only needed if you want to use it from a terminal.
+Choose an asset from [Releases](https://github.com/ONEGAYI/obsidian-export-desktop/releases):
+
+* **Windows desktop**: use the `*-setup.exe` or `.msi`. Both include the full CLI script, so no separate CLI download is needed. If Node is missing or unsupported, install the supported version, check `PATH`, and reopen the app.
+* **CLI**: extract the entire archive and run `.\obsidian-export.cmd --version` from PowerShell or `./obsidian-export --version` on Linux and macOS. Keep the launcher beside `obsidian-export.cjs`. To invoke the command from anywhere, add the extracted directory to `PATH`.
 
 ## Building from source
 
-When binary releases are unavailable for your platform, or you do not trust the pre-built binaries, then *obsidian-export* can be compiled from source with relatively little effort.
-This is done through [Cargo], the official package manager for Rust, with the following steps:
+See the [build guide](docs/BUILD.md) for the TypeScript CLI and desktop app. If you need the original Rust CLI, you can still build it with [Cargo]:
 
 1. Install the Rust toolchain from <https://www.rust-lang.org/tools/install>
 1. Clone this repository
@@ -57,7 +59,7 @@ This is done through [Cargo], the official package manager for Rust, with the fo
 
 ## Upgrading from earlier versions
 
-If you downloaded a pre-built binary, upgrade by downloading the latest version to replace the old one — or let the CLI fetch it for you with `obsidian-export update --download`.
+The full CLI can fetch the archive with `obsidian-export update --download`; for Lite, download the new archive from Releases. Extract the entire archive. When migrating from the old standalone binary, remove the old executable from `PATH` so it does not take precedence over the new launcher.
 
 If you built from source, upgrade by pulling the latest changes and running `cargo install --path .` again.
 
@@ -67,13 +69,7 @@ If you built from source, upgrade by pulling the latest changes and running `car
 The main interface of *obsidian-export* is the `obsidian-export` CLI command.
 As a text interface, this must be run from a terminal or Windows PowerShell.
 
-It is assumed that you have basic familiarity with command-line interfaces and that you set up your `PATH` correctly if you installed with `cargo`.
-Running `obsidian-export --version` should print a version number rather than giving some kind of error.
-
- > 
- > If you downloaded a pre-built binary and didn't put it a location referenced by `PATH` (for example, you put it in `Downloads`), you will need to provide the full path to the binary instead.
- > 
- > For example `~/Downloads/obsidian-export --version` on Mac/Linux or `~\Downloads\obsidian-export --version` on Windows (PowerShell).
+Once the extracted directory is on `PATH`, `obsidian-export --version` should print the CLI version. Without adding it to `PATH`, run the launcher from the extracted directory: `.\obsidian-export.cmd --version` on Windows or `./obsidian-export --version` on Linux and macOS.
 
 ## Exporting notes
 
@@ -145,7 +141,7 @@ The `update` command checks GitHub for a newer release and prints what it finds:
 obsidian-export update
 ````
 
-Add `--download` to also fetch the artifact — the CLI binary by default, or the Windows desktop installer with `--asset desktop` — into a temporary downloads directory (override with `--output`).
+Add `--download` to also fetch the artifact — the full CLI archive by default, or the Windows desktop installer with `--asset desktop` — into a temporary downloads directory (override with `--output`).
 The check exits 0 either way; scripts can parse the machine-readable stream of `--progress json` to act on the result.
 
 Pass `--proxy host:port` (or `http://host:port`) to route updates through an HTTP proxy: the check goes **direct first** and retries through the proxy only when the direct connection fails (anonymous GitHub API quota is per-IP, and shared proxy exits burn through theirs quickly — direct answers never spend it); downloads always use the proxy.
@@ -358,7 +354,7 @@ To get started, visit the library documentation on [obsidian_export][crate-docs]
 
 # Desktop app
 
-A graphical desktop app is available alongside the CLI. It wraps the exact same exporter: the GUI bundles the `obsidian-export` CLI as a sidecar process and shows its progress live, so anything the CLI can export, the desktop app can too.
+A graphical desktop app is available alongside the CLI. It uses the same exporter and shows its progress live. The installer includes the full CLI script, and the app runs it with [Node.js 24 LTS](https://nodejs.org/en/download) from `PATH`. When Node is missing or unsupported, the app opens and explains how to fix it.
 
 Features include:
 

@@ -1,6 +1,6 @@
 # 领域文档读取约定
 
-**当前按一个产品上下文阅读**：Rust CLI 与 Tauri 桌面端服务于同一套笔记导出流程。`desktop/src-tauri` 的独立 Cargo workspace 是构建边界；`desktop/pnpm-workspace.yaml` 目前只声明构建许可，均不足以要求拆成多个领域文档。
+**当前按一个产品上下文阅读**：TypeScript CLI 与 Tauri 桌面端服务于同一套笔记导出流程，根 Rust CLI 则保留作兼容入口和行为对照。`desktop/src-tauri` 的独立 Cargo workspace 是构建边界；`desktop/pnpm-workspace.yaml` 目前只声明构建许可，均不足以要求拆成多个领域文档。
 
 ## 阅读顺序
 

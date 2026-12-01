@@ -3,12 +3,7 @@
 The main interface of _obsidian-export_ is the `obsidian-export` CLI command.
 As a text interface, this must be run from a terminal or Windows PowerShell.
 
-It is assumed that you have basic familiarity with command-line interfaces and that you set up your `PATH` correctly if you installed with `cargo`.
-Running `obsidian-export --version` should print a version number rather than giving some kind of error.
-
-> If you downloaded a pre-built binary and didn't put it a location referenced by `PATH` (for example, you put it in `Downloads`), you will need to provide the full path to the binary instead.
->
-> For example `~/Downloads/obsidian-export --version` on Mac/Linux or `~\Downloads\obsidian-export --version` on Windows (PowerShell).
+Once the extracted directory is on `PATH`, `obsidian-export --version` should print the CLI version. Without adding it to `PATH`, run the launcher from the extracted directory: `.\obsidian-export.cmd --version` on Windows or `./obsidian-export --version` on Linux and macOS.
 
 ## Exporting notes
 
@@ -79,7 +74,7 @@ The `update` command checks GitHub for a newer release and prints what it finds:
 obsidian-export update
 ```
 
-Add `--download` to also fetch the artifact — the CLI binary by default, or the Windows desktop installer with `--asset desktop` — into a temporary downloads directory (override with `--output`).
+Add `--download` to also fetch the artifact — the full CLI archive by default, or the Windows desktop installer with `--asset desktop` — into a temporary downloads directory (override with `--output`).
 The check exits 0 either way; scripts can parse the machine-readable stream of `--progress json` to act on the result.
 
 Pass `--proxy host:port` (or `http://host:port`) to route updates through an HTTP proxy: the check goes **direct first** and retries through the proxy only when the direct connection fails (anonymous GitHub API quota is per-IP, and shared proxy exits burn through theirs quickly — direct answers never spend it); downloads always use the proxy.
