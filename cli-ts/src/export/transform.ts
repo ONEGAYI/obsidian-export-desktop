@@ -104,19 +104,23 @@ function withoutSize(reference: Reference): Reference {
     : reference
 }
 
-function rebaseEmbeddedLink(event: Event, directoryFromOrigin: string): Event {
-  if (!directoryFromOrigin || (event.type !== 'start' && event.type !== 'end')) return event
+function embeddedLink(event: Event, directoryFromOrigin: string): Event {
+  if (event.type !== 'start' && event.type !== 'end') return event
   const { tag } = event
-  const url = tag.url
-  if ((tag.kind !== 'link' && tag.kind !== 'image') || !url || tag.linkKind === 'angle' ||
-    /^(?:[a-z][a-z\d+.-]*:|[/#?])/i.test(url)) return event
-
-  const suffixAt = url.search(/[?#]/)
-  const localPath = suffixAt < 0 ? url : url.slice(0, suffixAt)
-  const suffix = suffixAt < 0 ? '' : url.slice(suffixAt)
-  // Keep the original URL encoding. Render rebased references inline so
-  // unrelated definitions with the same label in the outer note cannot win.
-  return { ...event, tag: { ...tag, url: posix.join(directoryFromOrigin, localPath) + suffix, linkKind: 'inline' } }
+  if ((tag.kind !== 'link' && tag.kind !== 'image') || tag.url === undefined || tag.linkKind === 'angle') return event
+  const isReference = tag.linkKind === 'reference' || tag.linkKind === 'collapsed' || tag.linkKind === 'shortcut'
+  let url = tag.url
+  if (directoryFromOrigin && url && !/^(?:[a-z][a-z\d+.-]*:|[/#?])/i.test(url)) {
+    const suffixAt = url.search(/[?#]/)
+    const localPath = suffixAt < 0 ? url : url.slice(0, suffixAt)
+    const suffix = suffixAt < 0 ? '' : url.slice(suffixAt)
+    url = posix.join(directoryFromOrigin, localPath) + suffix
+  }
+  if (!isReference && url === tag.url) return event
+  // Definitions belong to their source note, independent of whether its URL
+  // needed rebasing. Inlining keeps the resolved target/title without a label
+  // that could be captured by the outer note or by a different embed.
+  return { ...event, tag: { ...tag, url, linkKind: 'inline' } }
 }
 
 export function createTransformer(settings: ExportOptions, resolveWikiTarget: WikiTargetResolver, warn: Warn, signal?: AbortSignal, diagrams?: DiagramSession) {
@@ -234,13 +238,14 @@ export function createTransformer(settings: ExportOptions, resolveWikiTarget: Wi
 
   async function expand(events: readonly Event[], files: readonly string[]): Promise<Event[]> {
     const expanded: Event[] = []
-    const directoryFromOrigin = encodeDestination(relative(
+    const isEmbedded = !samePath(files[0], at(files))
+    const directoryFromOrigin = isEmbedded ? encodeDestination(relative(
       dirname(trimTrailingCurrentDirs(files[0])), dirname(trimTrailingCurrentDirs(at(files))),
-    ).replaceAll('\\', '/'))
+    ).replaceAll('\\', '/')) : ''
     for (const event of events) {
       signal?.throwIfAborted()
       if (event.type !== 'wiki') {
-        expanded.push(rebaseEmbeddedLink(event, directoryFromOrigin))
+        expanded.push(isEmbedded ? embeddedLink(event, directoryFromOrigin) : event)
         continue
       }
       const ref = parseWikiReference(event.text)

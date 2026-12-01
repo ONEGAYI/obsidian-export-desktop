@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url'
 import type { ExportEvent, ExportOptions } from '../src/contracts.ts'
 import { checkVault } from '../src/check/index.ts'
 import { exportVault } from '../src/export/index.ts'
+import { analyzeNote } from '../src/export/note-analysis.ts'
 
 const fixtureRoot = fileURLToPath(new URL('../../tests/testdata/', import.meta.url))
 const input = (name: string) => join(fixtureRoot, 'input', name)
@@ -118,6 +119,27 @@ test('links inside a note embed keep their source directory after expansion', as
     '[Within](#topic)', '[Query](?q=1)', '![wiki](Nested%20Notes/figures/plot.svg)',
   ]) assert.ok(output.includes(link), `Expected ${link} in:\n${output}`)
   assert.equal(output.match(/^\[picture\]:/gm)?.length, 1)
+})
+
+test('embedded reference labels stay scoped to their source even without a path change', async t => {
+  const directory = mkdtempSync(join(tmpdir(), 'obsidian-export-ts-embed-reference-scope-'))
+  t.after(() => rmSync(directory, { recursive: true, force: true }))
+  const source = join(directory, 'vault')
+  const startAt = join(source, 'Top.md')
+  const destination = join(directory, 'copy.md')
+  mkdirSync(join(source, 'Nested'), { recursive: true })
+  writeFileSync(startAt, '![cover][photo]\n\n![[Sibling]]\n\n![[Nested/External]]\n\n[photo]: root.svg\n')
+  writeFileSync(join(source, 'Sibling.md'), '![figure][photo]\n\n[photo]: other.svg "local title"\n')
+  writeFileSync(join(source, 'Nested', 'External.md'),
+    '![external][photo]\n\n[photo]: https://example.test/other.svg "external title"\n')
+  await exportVault(defaults(source, destination, { startAt }))
+  const output = readFileSync(destination, 'utf8')
+  assert.deepEqual(analyzeNote(output).markdownLinks.filter(link => link.image).map(link => link.destination),
+    ['root.svg', 'other.svg', 'https://example.test/other.svg'])
+  assert.match(output, /!\[cover\]\[photo\]/)
+  assert.match(output, /!\[figure\]\(other\.svg "local title"\)/)
+  assert.match(output, /!\[external\]\(https:\/\/example\.test\/other\.svg "external title"\)/)
+  assert.equal(output.match(/^\[photo\]:/gm)?.length, 1)
 })
 
 test('library reference policy controls both links and embeds within the filtered vault', async t => {
