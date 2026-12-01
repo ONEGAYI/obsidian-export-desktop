@@ -66,11 +66,20 @@ export function validAssetName(name: string): boolean {
     && !/^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$/i.test(name.split('.')[0])
 }
 
-function pickAsset(assets: readonly ReleaseAsset[], intent: 'cli' | 'desktop', triple: string) {
+export function releaseTarget(platform: string = process.platform, arch: string = process.arch): string | undefined {
+  if (platform === 'win32' && arch === 'x64') return 'x86_64-pc-windows-msvc'
+  if (platform === 'linux' && arch === 'x64') return 'x86_64-unknown-linux-gnu'
+  if (platform === 'darwin' && arch === 'arm64') return 'aarch64-apple-darwin'
+  if (platform === 'darwin' && arch === 'x64') return 'x86_64-apple-darwin'
+  return undefined
+}
+
+function pickAsset(assets: readonly ReleaseAsset[], intent: 'cli' | 'desktop', triple: string | undefined) {
   if (intent === 'desktop') return assets.find(({ name }) => {
     const lower = name.toLowerCase()
     return lower.includes('setup') && lower.endsWith('.exe')
   })
+  if (!triple) return undefined
   return assets.find(({ name }) => name.startsWith('obsidian-export-' + triple + '.')
     && !/\.sha256$/i.test(name))
 }
@@ -185,7 +194,7 @@ function httpError(text: string, status: number): string {
     + (count.length > 200 ? '…' : '') + ')'
 }
 
-async function check(config: { latestUrl?: string; version: string; triple: string },
+async function check(config: { latestUrl?: string; version: string; triple?: string },
   asset: 'cli' | 'desktop', signal: AbortSignal | undefined, proxy?: string): Promise<UpdateStatus> {
   let result
   try {
@@ -203,7 +212,7 @@ async function check(config: { latestUrl?: string; version: string; triple: stri
   return {
     outcome: 'available', version: release.tag_name.trim().replace(/^[vV]+/, ''),
     htmlUrl: release.html_url, notes: release.body,
-    asset: pickAsset(release.assets, asset, config.triple),
+    asset: pickAsset(release.assets, asset, config.triple ?? releaseTarget()),
   }
 }
 
@@ -282,7 +291,7 @@ function showAvailable(ver: string, result: Extract<UpdateStatus, { outcome: 'av
   } else io.stdout('\nNo asset matches this platform/target; download manually from the release page above.')
 }
 
-export function makeUpdateHandler(config: { version: string; triple: string; latestUrl?: string }):
+export function makeUpdateHandler(config: { version: string; triple?: string; latestUrl?: string }):
   NonNullable<CliServices['update']> {
   return async (options, progress, io) => {
     const emit = progress === 'json' ? (event: object) => io.stdout(eventLine(event)) : undefined
@@ -366,7 +375,7 @@ export function makeUpdateHandler(config: { version: string; triple: string; lat
     if (emit) emit({ type: 'download-end', path: reported })
     else {
       io.stdout('Saved to ' + reported)
-      io.stdout(options.asset === 'cli' ? 'Extract the archive over the existing binary to complete the update.'
+      io.stdout(options.asset === 'cli' ? 'Extract the archive and replace the installed CLI files to complete the update.'
         : 'Run the installer to complete the update.')
     }
     return 0

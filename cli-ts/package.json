@@ -44,7 +44,6 @@
     "@types/node": "18.19.130",
     "esbuild": "0.28.2",
     "https-proxy-agent": "7.0.6",
-    "postject": "1.0.0-alpha.6",
     "typescript": "6.0.3"
   }
 }

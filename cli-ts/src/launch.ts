@@ -3,10 +3,8 @@ import type { CliServices } from './dispatch.ts'
 import { runCli } from './dispatch.ts'
 
 declare const OBSIDIAN_EXPORT_BUILD_VERSION: string
-declare const OBSIDIAN_EXPORT_BUILD_TARGET: string
 
 export const version = OBSIDIAN_EXPORT_BUILD_VERSION
-export const target = OBSIDIAN_EXPORT_BUILD_TARGET
 type Engines = Pick<CliServices, 'exportVault' | 'checkVault' | 'update'>
 
 export function launch(engines: Engines): void {
