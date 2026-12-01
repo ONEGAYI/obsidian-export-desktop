@@ -62,6 +62,29 @@ test('one-file export uses the full vault for resolution and a destination filen
   assert.deepEqual(readdirSync(directory), ['custom.md'])
 })
 
+test('relative attachment embeds render the first resolved target', async t => {
+  const directory = mkdtempSync(join(tmpdir(), 'obsidian-export-ts-attachment-'))
+  t.after(() => rmSync(directory, { recursive: true, force: true }))
+  const source = join(directory, 'vault')
+  const startAt = join(source, 'notes', 'Note.md')
+  const destination = join(directory, 'copy.md')
+  mkdirSync(join(source, 'notes', 'assets', 'assets'), { recursive: true })
+  for (const file of ['notes/assets/logo.png', 'notes/assets/assets/logo.png', 'root-logo.png', 'notes/assets/manual.pdf']) {
+    writeFileSync(join(source, file), 'fixture')
+  }
+  writeFileSync(startAt, [
+    '![[./assets/logo.png|320]]', '![[../root-logo.png|Root]]',
+    '![[logo.png|Short]]', '![[./assets/manual.pdf|Manual]]',
+  ].join('\n\n'))
+  const events: ExportEvent[] = []
+  await exportVault(defaults(source, destination, { startAt }), { emit: event => events.push(event) })
+  assert.equal(readFileSync(destination, 'utf8'), [
+    '![./assets/logo.png](assets/logo.png)', '![Root](../root-logo.png)',
+    '![Short](assets/logo.png)', '[Manual](assets/manual.pdf)',
+  ].join('\n\n') + '\n')
+  assert.deepEqual(events.filter(event => event.type === 'warning'), [])
+})
+
 function runRustStartAt(source: string, startAt: string, destination: string) {
   assert.ok(oraclePath)
   const rust = spawnSync(oraclePath, ['--hidden', '--no-git', '--progress', 'json',

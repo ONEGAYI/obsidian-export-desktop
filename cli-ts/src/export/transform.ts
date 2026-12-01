@@ -118,14 +118,18 @@ export function createTransformer(settings: ExportOptions, index: VaultIndex, wa
     warn(from, "Unable to find " + kind + " note\n\tReference: '" + (reference.file ?? from) + "'\n\tSource: '" + from + "'\n")
   }
 
-  function link(reference: Reference, files: readonly string[], image = false): Event[] {
+  function resolvedLink(target: string, reference: Reference, files: readonly string[], image = false): Event[] {
+    return linkEvents(diagrams?.assetPath(target) ?? target, reference, files, image)
+  }
+
+  function link(reference: Reference, files: readonly string[]): Event[] {
     const current = at(files)
     const target = reference.file === undefined ? current : lookup(reference.file, current)
     if (target === undefined) {
       warnMissing('referenced', reference, current)
       return wrap({ kind: 'emphasis' }, displayEvents(reference))
     }
-    return linkEvents(diagrams?.assetPath(target) ?? target, reference, files, image)
+    return resolvedLink(target, reference, files)
   }
 
   function limit(tree: readonly string[]) {
@@ -195,7 +199,9 @@ export function createTransformer(settings: ExportOptions, index: VaultIndex, wa
 
     const tree = [...files, target]
     limit(tree)
-    if (settings.noRecursiveEmbeds && files.some(file => samePath(file, target))) return [text('→ '), ...link(reference, tree)]
+    if (settings.noRecursiveEmbeds && files.some(file => samePath(file, target))) {
+      return [text('→ '), ...resolvedLink(target, reference, tree)]
+    }
     const drawing = embedDrawing(target, reference, tree)
     if (drawing) return drawing
     if (markdownFile(target)) {
@@ -205,7 +211,8 @@ export function createTransformer(settings: ExportOptions, index: VaultIndex, wa
         : (cut(embedded.events, reference.section) ?? missingSection(reference.section, target, current, embedded.events))
       return expand(chosen, tree)
     }
-    return images.has(extname(target)) ? link(withoutSize(reference), tree, true) : link(reference, tree)
+    const image = images.has(extname(target))
+    return resolvedLink(target, image ? withoutSize(reference) : reference, tree, image)
   }
 
   async function expand(events: readonly Event[], files: readonly string[]): Promise<Event[]> {
