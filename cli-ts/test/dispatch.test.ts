@@ -1,7 +1,13 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { fileURLToPath } from 'node:url'
+import { join } from 'node:path'
 import { runCli } from '../src/dispatch.ts'
 import type { CliServices } from '../src/dispatch.ts'
+import { exportVault } from '../src/index.ts'
+import { walkVault } from '../src/vault/index.ts'
 
 function harness(overrides: Partial<CliServices> = {}) {
   const stdout: string[] = [], stderr: string[] = []
@@ -71,15 +77,23 @@ test('invalid flags never start an operation and preflight failures only emit sc
   assert.deepEqual(missing.stderr, ['Error: No such file or directory: example'])
 })
 
-test('preflight diagnostics retain nested causes without repeating messages already present', async () => {
-  const failed = harness({ async exportVault() {
-    const denied = new Error('Permission denied')
-    const attributes = new Error('could not read attributes: Permission denied', { cause: denied })
-    throw new Error("Encountered an error while trying to walk 'vault'", { cause: attributes })
-  } })
-  assert.equal(await failed.run(['vault', 'out', '--progress=json']), 1)
+test('vault traversal failures retain the filesystem reason in the CLI diagnostic', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'obsidian-missing-vault-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const source = join(root, 'missing')
+  const failed = harness({ async exportVault(options) { await walkVault(options.source, options) } })
+  assert.equal(await failed.run([source, 'out', '--progress=json']), 1)
   assert.deepEqual(failed.stdout, ['{"type":"schema","version":1}'])
-  assert.deepEqual(failed.stderr, [
-    "Error: Encountered an error while trying to walk 'vault': could not read attributes: Permission denied",
-  ])
+  assert.equal(failed.stderr.length, 1)
+  assert.ok(failed.stderr[0].startsWith("Error: Encountered an error while trying to walk '" + source + "': ENOENT:"))
+})
+
+test('recursive abort keeps its user-facing hint on a separate final line', async t => {
+  const source = fileURLToPath(new URL('../../tests/testdata/input/infinite-recursion', import.meta.url))
+  const destination = await mkdtemp(join(tmpdir(), 'obsidian-recursion-abort-'))
+  t.after(() => rm(destination, { recursive: true, force: true }))
+  const recursion = harness({ exportVault })
+  assert.equal(await recursion.run(['--fail-fast', '--no-git', '--hidden', source, destination]), 1)
+  assert.equal(recursion.stderr.at(-1)?.split('\n').at(-1),
+    'Hint: Ensure notes are non-recursive, or specify --no-recursive-embeds to break cycles')
 })

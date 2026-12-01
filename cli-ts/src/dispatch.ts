@@ -40,21 +40,6 @@ function formatStatus(status: LinkCheckStatus): string {
   }
 }
 
-function errorDiagnostic(error: unknown): string {
-  const seen = new Set<unknown>()
-  let diagnostic = ''
-  while (!seen.has(error)) {
-    seen.add(error)
-    const message = error instanceof Error ? error.message : String(error)
-    if (message && message !== diagnostic && !diagnostic.endsWith(': ' + message)) {
-      diagnostic += (diagnostic ? ': ' : '') + message
-    }
-    if (!(error instanceof Error) || error.cause === undefined) break
-    error = error.cause
-  }
-  return diagnostic
-}
-
 export async function runCli(argv: readonly string[], services: CliServices, io: CliIO): Promise<number> {
   if (argv[0] === 'check' && services.isDirectory('check')) {
     io.stderr("Warning: 'check' was interpreted as the link-check subcommand, but a directory "
@@ -96,7 +81,7 @@ export async function runCli(argv: readonly string[], services: CliServices, io:
     return broken > 0 ? 1 : 0
   } catch (error) {
     if (!io.signal?.aborted) {
-      const message = errorDiagnostic(error)
+      const message = error instanceof Error ? error.message : String(error)
       io.stderr(message.startsWith('Error:') ? message : 'Error: ' + message)
     }
     return 1

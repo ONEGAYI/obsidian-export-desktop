@@ -152,6 +152,21 @@ function verdictFor(
   }
 }
 
+function walkFailureDetail(error: unknown): string {
+  const seen = new Set<unknown>();
+  let detail = '';
+  while (!seen.has(error)) {
+    seen.add(error);
+    const message = error instanceof Error ? error.message : String(error);
+    if (message && message !== detail && !detail.endsWith(': ' + message)) {
+      detail += (detail ? ': ' : '') + message;
+    }
+    if (!(error instanceof Error) || error.cause === undefined) break;
+    error = error.cause;
+  }
+  return detail;
+}
+
 export async function walkVault(source: string, options: WalkOptions): Promise<string[]> {
   try {
     if (!(await stat(source)).isDirectory()) return [source];
@@ -201,6 +216,7 @@ export async function walkVault(source: string, options: WalkOptions): Promise<s
       await hiddenProbe?.close();
     }
   } catch (cause) {
-    throw new Error(`Encountered an error while trying to walk '${source}'`, {cause});
+    const detail = walkFailureDetail(cause);
+    throw new Error(`Encountered an error while trying to walk '${source}'` + (detail ? ': ' + detail : ''), {cause});
   }
 }
