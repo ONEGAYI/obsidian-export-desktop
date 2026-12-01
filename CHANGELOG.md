@@ -2,6 +2,15 @@
 
 <!-- towncrier release notes start -->
 
+## [26.12.2](https://github.com/ONEGAYI/obsidian-export-desktop/tree/v26.12.2) - 2026-12-01
+
+本版修复合并嵌入片段时的引用标签冲突，并包含 26.12.1 的相对路径修复与库接口。桌面端和 CLI 的运行要求不变。
+
+### Fixes
+
+- 修复展开嵌入笔记时引用标签串用：同目录图片、外部图片和链接不再被外层笔记的同名定义改写，保留各自目标和标题。
+
+
 ## [26.12.1](https://github.com/ONEGAYI/obsidian-export-desktop/tree/v26.12.1) - 2026-12-01
 
 本版修复导出时图片与附件的相对路径，并允许集成 TypeScript 引擎的工具复用自己的双链解析规则。桌面端和 CLI 的运行要求不变。
@@ -1286,6 +1295,7 @@ notable new feature.
 * Public release. [Nick Groenen]
 
 <!-- 变更链接 -->
+[26.12.2]: https://github.com/ONEGAYI/obsidian-export-desktop/compare/v26.12.0...v26.12.2
 [26.12.1]: https://github.com/ONEGAYI/obsidian-export-desktop/compare/v26.12.0...v26.12.1
 [26.12.0]: https://github.com/ONEGAYI/obsidian-export-desktop/compare/v26.11.0...v26.12.0
 [26.11.0]: https://github.com/ONEGAYI/obsidian-export-desktop/compare/v26.10.1...v26.11.0
