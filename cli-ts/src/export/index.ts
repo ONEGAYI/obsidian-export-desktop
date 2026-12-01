@@ -3,14 +3,13 @@ import { copyFile, mkdir, stat, utimes, writeFile } from 'node:fs/promises'
 import type { Stats } from 'node:fs'
 import { cpus } from 'node:os'
 import { basename, dirname } from 'node:path'
-import { stringify as stringifyYaml } from 'yaml'
 import type { DiagramFence, DiagramSession, ExportOptions, ExportRuntime } from '../contracts.ts'
 import { prepareDiagrams } from '../diagrams/index.ts'
 import { buildVaultIndex, walkVault } from '../vault/index.ts'
 import { appendPath, pathUnder } from '../vault/paths.ts'
 import { rewriteComments } from './comments.ts'
 import { text, wrap, type Event } from './events.ts'
-import { FrontmatterDecodeError } from './frontmatter.ts'
+import { FrontmatterDecodeError, type Frontmatter } from './frontmatter.ts'
 import { parseNoteEvents } from './note-analysis.ts'
 import { renderMarkdown } from './serializer.ts'
 import { createTransformer, errorMessage, loadNote, markdownFile, RecursionLimitError, SectionNotFoundError, trimTrailingCurrentDirs } from './transform.ts'
@@ -37,18 +36,16 @@ function timestampSeconds(nanos: bigint): string {
 
 const missingPath = (path: string) => new Error('No such file or directory: ' + path)
 
-function tagSkipped(frontmatter: ReadonlyMap<unknown, unknown>, options: ExportOptions): boolean {
-  const property = frontmatter.get('tags')
-  if (frontmatter.has('tags') && typeof property !== 'string' && !Array.isArray(property)) return false
-  const tags: unknown[] = typeof property === 'string' ? property.split(',').map(tag => tag.trim()).filter(Boolean)
-    : Array.isArray(property) ? property : []
+function tagSkipped(frontmatter: Frontmatter | undefined, options: ExportOptions): boolean {
+  const tags = frontmatter ? frontmatter.tags : []
+  if (tags === null) return false
   return options.skipTags.some(tag => tags.includes(tag)) ||
     (options.onlyTags.length > 0 && !options.onlyTags.some(tag => tags.includes(tag)))
 }
 
-function frontmatterText(frontmatter: ReadonlyMap<unknown, unknown>): string {
-  if (!frontmatter.size) return '---\n---\n\n'
-  return '---\n' + stringifyYaml(frontmatter, { indentSeq: false, aliasDuplicateObjects: false, lineWidth: 0, singleQuote: true }) + '---\n\n'
+function frontmatterText(frontmatter?: Frontmatter): string {
+  if (!frontmatter || frontmatter.empty) return '---\n---\n\n'
+  return '---\n' + frontmatter.yaml() + '---\n\n'
 }
 
 function fencedBlocks(events: readonly Event[]): { from: number; to: number; fence: DiagramFence }[] {
@@ -199,7 +196,7 @@ export async function exportVault(options: ExportOptions, runtime: ExportRuntime
         let visible = rewriteComments(events, options.comments)
         if (tagSkipped(note.frontmatter, options)) return false
         if (diagrams) visible = await replaceDiagrams(visible, diagrams, source, destination)
-        const header = options.frontmatter === 'always' || options.frontmatter === 'auto' && note.frontmatter.size > 0
+        const header = options.frontmatter === 'always' || options.frontmatter === 'auto' && note.frontmatter?.empty === false
         markdown = (header ? frontmatterText(note.frontmatter) : '') + renderMarkdown(visible)
       }
       await writeAsset(source, destination, markdown, signal)

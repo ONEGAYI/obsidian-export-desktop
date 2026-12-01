@@ -1,5 +1,8 @@
 
-import { isCollection, isMap, isPair, isScalar, isSeq, LineCounter, parseDocument } from 'yaml'
+import {
+  Document, isAlias, isCollection, isMap, isPair, isScalar, isSeq,
+  LineCounter, Pair, parseDocument, Scalar, YAMLMap, YAMLSeq, type Alias, type Node,
+} from 'yaml'
 
 type Mark = { line: number; column: number }
 type SyntaxErrorDetail = { problem: string; at: Mark; context?: { description: string; at: Mark } }
@@ -57,12 +60,110 @@ function findFlowStart(root: unknown, at: number, sequence: boolean): number | u
   return nearest
 }
 
+type ScalarValue = bigint | boolean | number | string | null
+const coreTag = 'tag:yaml.org,2002:'
+const decimalWithLeadingZero = /^[+-]?0[0-9]+$/
+const integerPattern = /^[+-]?(?:[0-9]+|0x[0-9a-fA-F]+|0o[0-7]+|0b[01]+)$/
+const floatPattern = /^[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?$/
+const localTag = (tag?: string) => tag?.startsWith('!') ? tag : undefined
+
+function integer(value: string): bigint | undefined {
+  if (decimalWithLeadingZero.test(value) || !integerPattern.test(value)) return undefined
+  const magnitude = BigInt(value.replace(/^[+-]/, ''))
+  const result = value.startsWith('-') ? -magnitude : magnitude
+  // yaml_serde tries u128/i128 before falling back to the float resolver.
+  return result >= -(1n << 127n) && result < (1n << 128n) ? result : undefined
+}
+
+function float(value: string): number | undefined {
+  if (/^[+]?\.(?:inf|Inf|INF)$/.test(value)) return Infinity
+  if (/^-\.(?:inf|Inf|INF)$/.test(value)) return -Infinity
+  if (/^\.(?:nan|NaN|NAN)$/.test(value)) return NaN
+  if (!floatPattern.test(value)) return undefined
+  const result = Number(value)
+  return Number.isFinite(result) ? result : undefined
+}
+
+function boolean(value: string): boolean | undefined {
+  if (/^(?:true|True|TRUE)$/.test(value)) return true
+  if (/^(?:false|False|FALSE)$/.test(value)) return false
+  return undefined
+}
+
+const nullValue = (value: string) => /^(?:~|null|Null|NULL)$/.test(value)
+
+/** Resolve scalar text before building JS values. The Rust oracle accepts
+ * signed/binary integers, keeps zero-padded decimal text as strings, and
+ * distinguishes a real number from an integer with the same magnitude. */
+function implicitScalar(value: string): ScalarValue {
+  if (value.trim() !== value) return value
+  if (!value || nullValue(value)) return null
+  if (decimalWithLeadingZero.test(value)) return value
+  return boolean(value) ?? integer(value) ?? float(value) ?? value
+}
+
+function scalarValue(node: Scalar): ScalarValue | undefined {
+  const value = node.source ?? String(node.value ?? '')
+  if ((!node.tag || localTag(node.tag)) && node.type === Scalar.PLAIN) return implicitScalar(value)
+  const unpadded = value.trim() === value
+  switch (node.tag) {
+    case coreTag + 'int': return unpadded ? integer(value) : undefined
+    case coreTag + 'float': return unpadded ? float(value) : undefined
+    case coreTag + 'bool': return unpadded ? boolean(value) : undefined
+    case coreTag + 'null': return unpadded && nullValue(value) ? null : undefined
+    default: return value
+  }
+}
+
+function equalKeys(a: Node, b: Node): boolean {
+  if (a === b) return true
+  if (!isScalar(a) || !isScalar(b) || localTag(a.tag) !== localTag(b.tag)) return false
+  const left = scalarValue(a)
+  const right = scalarValue(b)
+  return left !== undefined && (left === right || Number.isNaN(left) && Number.isNaN(right))
+}
+
+function floatText(value: number): string {
+  if (Number.isNaN(value)) return '.nan'
+  if (!Number.isFinite(value)) return value < 0 ? '-.inf' : '.inf'
+  if (Object.is(value, -0)) return '-0.0'
+  // Use the same decimal/scientific cutoffs as the Rust YAML serializer.
+  const magnitude = Math.abs(value)
+  if (magnitude !== 0 && (magnitude < 1e-5 || magnitude >= 1e16)) {
+    return value.toExponential().replace('e+', 'e')
+  }
+  return Number.isInteger(value) ? String(value) + '.0' : String(value)
+}
+
+export interface Frontmatter {
+  readonly empty: boolean
+  /** null represents a present property of a non-filterable type. */
+  readonly tags: readonly string[] | null
+  yaml(): string
+}
+
+function stringValue(node: unknown): string | undefined {
+  return isScalar(node) && !node.tag && typeof node.value === 'string' ? node.value : undefined
+}
+
+function tagsOf(map: YAMLMap): readonly string[] | null {
+  const pair = map.items.find(pair => stringValue(pair.key) === 'tags')
+  if (!pair) return []
+  const value = pair.value
+  const text = stringValue(value)
+  if (text !== undefined) return text.split(',').map(tag => tag.trim()).filter(Boolean)
+  return isSeq(value) && !value.tag ? value.items.flatMap(item => stringValue(item) ?? []) : null
+}
+
 /** Decode only YAML mappings, retaining typed keys alongside typed values.
  * Map token locations back to the CLI's YAML diagnostic contract rather
  * than forwarding yaml's package-specific multi-line source snippet. */
-export function readFrontmatter(raw: string): ReadonlyMap<unknown, unknown> {
+export function readFrontmatter(raw: string): Frontmatter {
   const lines = new LineCounter()
-  const document = parseDocument(raw, { lineCounter: lines, prettyErrors: false })
+  const document = parseDocument(raw, {
+    schema: 'failsafe', resolveKnownTags: false, uniqueKeys: equalKeys,
+    lineCounter: lines, prettyErrors: false,
+  })
   const problem = document.errors[0]
   function mark(offset: number): Mark {
     const { line, col } = lines.linePos(offset)
@@ -92,16 +193,84 @@ export function readFrontmatter(raw: string): ReadonlyMap<unknown, unknown> {
     const node = document.contents
     let kind = 'unit'
     if (isSeq(node)) kind = 'sequence'
-    else if (isScalar(node) && node.value !== null) {
-      const value = node.value
-      kind = typeof value === 'string' ? 'string ' + JSON.stringify(value)
-        : typeof value === 'number' ? (Number.isInteger(value) ? 'integer \x60' : 'floating point \x60') + value + '\x60'
-          : typeof value === 'boolean' ? 'boolean \x60' + value + '\x60' : typeof value
+    else if (isScalar(node)) {
+      const value = scalarValue(node)
+      if (value !== null && value !== undefined) {
+        kind = typeof value === 'string' ? 'string ' + JSON.stringify(value)
+          : (typeof value === 'bigint' ? 'integer' : typeof value === 'number' ? 'floating point' : 'boolean') + ' \x60' + value + '\x60'
+      }
     }
     throw new FrontmatterSyntaxError({
       problem: 'invalid type: ' + kind + ', expected a YAML mapping',
       at: mark(node?.range?.[0] ?? 0),
     })
   }
-  return document.toJS({ mapAsMap: true }) as ReadonlyMap<unknown, unknown>
+  // Build a value-oriented document like the Rust mapping: no comments,
+  // anchors, or flow layout, but local tags and exact scalar types survive.
+  const output = new Document<YAMLMap>(undefined, {
+    customTags: tags => tags.map(tag => {
+      if (typeof tag === 'string' || tag.collection || tag.format) return tag
+      if (tag.tag === coreTag + 'int') return { ...tag, identify: value => typeof value === 'bigint' }
+      if (tag.tag === coreTag + 'float') return {
+        ...tag, identify: value => typeof value === 'number', stringify: node => floatText(Number(node.value)),
+      }
+      return tag
+    }),
+  })
+  const expanding = new Set<Alias>()
+  let checkedAliases = false
+  function copyNode(node: unknown): Node {
+    if (isAlias(node)) {
+      if (!checkedAliases) {
+        // Retain yaml's existing bound on total alias expansion.
+        document.toJS({ mapAsMap: true })
+        checkedAliases = true
+      }
+      const target = node.resolve(document)
+      if (expanding.has(node)) throw new Error('recursive YAML alias')
+      if (!target) throw new Error('unresolved YAML alias: ' + node.source)
+      expanding.add(node)
+      const copy = copyNode(target)
+      expanding.delete(node)
+      return copy
+    }
+
+    let copy: Scalar | YAMLMap | YAMLSeq
+    if (isMap(node)) {
+      copy = new YAMLMap(output.schema)
+      copy.items = node.items.map(pair => new Pair(copyNode(pair.key), copyNode(pair.value)))
+    } else if (isSeq(node)) {
+      copy = new YAMLSeq(output.schema)
+      copy.items = node.items.map(copyNode)
+    } else if (isScalar(node)) {
+      const value = scalarValue(node)
+      if (value === undefined) {
+        throw new FrontmatterSyntaxError({
+          problem: 'invalid value for ' + node.tag + ': ' + JSON.stringify(node.source),
+          at: mark(node.range?.[0] ?? 0),
+        })
+      }
+      if (typeof value === 'bigint' && (value < -(1n << 63n) || value >= 1n << 64n)) {
+        throw new FrontmatterSyntaxError({
+          problem: 'integer out of range: ' + value,
+          at: mark(node.range?.[0] ?? 0),
+        })
+      }
+      copy = new Scalar(value)
+      if (typeof value === 'string' && typeof implicitScalar(value) !== 'string') copy.type = Scalar.QUOTE_SINGLE
+    } else {
+      return new Scalar(null)
+    }
+    copy.tag = localTag(node.tag)
+    return copy
+  }
+
+  const contents = copyNode(document.contents) as YAMLMap
+  contents.tag = undefined // The root is deserialized as a mapping, not as a tagged value.
+  output.contents = contents
+  return {
+    empty: contents.items.length === 0,
+    tags: tagsOf(contents),
+    yaml: () => output.toString({ indentSeq: false, lineWidth: 0, singleQuote: true }),
+  }
 }

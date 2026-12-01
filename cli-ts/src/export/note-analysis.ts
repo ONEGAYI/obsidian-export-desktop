@@ -9,7 +9,7 @@ import type { NoteAnalysis } from '../contracts.ts'
 import { displayWikiReference, parseWikiReference } from '../vault/references.ts'
 import { text, wrap, type Event, type Tag } from './events.ts'
 import { blockIds } from './ranges.ts'
-import { readFrontmatter } from './frontmatter.ts'
+import { readFrontmatter, type Frontmatter } from './frontmatter.ts'
 import { vaultAst, vaultSyntax } from './syntax.ts'
 
 const markdownOptions = {
@@ -18,7 +18,7 @@ const markdownOptions = {
 }
 
 export interface ParsedNote {
-  frontmatter: ReadonlyMap<unknown, unknown>
+  frontmatter: Frontmatter | undefined
   events: Event[]
   markdownLinks: NoteAnalysis['markdownLinks']
 }
@@ -242,7 +242,7 @@ function parseMarkdown(body: string): {
 
 export function parseNote(raw: string): ParsedNote {
   const { rawFrontmatter, events, markdownLinks } = parseMarkdown(raw)
-  const frontmatter = rawFrontmatter ? readFrontmatter(rawFrontmatter) : new Map()
+  const frontmatter = rawFrontmatter ? readFrontmatter(rawFrontmatter) : undefined
   return { frontmatter, events, markdownLinks }
 }
 
