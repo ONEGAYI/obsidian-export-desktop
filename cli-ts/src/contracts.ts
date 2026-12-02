@@ -50,6 +50,8 @@ export interface ExportRuntime {
    * The resolver receives the exporting note's path and a parsed file part.
    * A found path must be one of the exact paths in the filtered vault list. */
   createWikiTargetResolver?(files: readonly string[]): WikiTargetResolver
+  /** Supplies the render session for this export. Return undefined to use the configured CLI renderers. */
+  createDiagramSession?(context: DiagramSessionContext): DiagramSession | undefined | Promise<DiagramSession | undefined>
 }
 
 export interface CheckOptions extends WalkOptions {
@@ -93,6 +95,23 @@ export interface DiagramFence {
   source: string
 }
 
+export interface DiagramSessionContext {
+  /** The filtered vault file list, including targets outside startAt. */
+  readonly files: readonly string[]
+  readonly startAt: string
+  readonly destination: string
+  readonly format: DiagramFormat
+  readonly singleFile: boolean
+  emit?(event: ExportEvent): void
+  warn(path: string | null, message: string): void
+  readonly signal?: AbortSignal
+  scanFences(sourcePath: string, text: string): readonly DiagramFence[]
+  isExcalidrawPath(path: string): boolean
+  markdownHasExcalidrawFrontmatter(text: string): boolean
+  assetFilename(stem: string, renderer: string, language: string, source: string, format: DiagramFormat): string
+  imageUrl(assetPath: string, noteDestination: string): string
+}
+
 export interface DiagramOptions {
   files: readonly string[]
   startAt: string
@@ -106,11 +125,20 @@ export interface DiagramOptions {
   signal?: AbortSignal
 }
 
+/** Converted asset paths use the source vault layout when exports rewrite relative links. */
+export type ExportDrawingStatus =
+  | { kind: 'converted'; assetPath: string }
+  | { kind: 'failed' | 'out-of-scope' }
+  | { kind: 'degraded-link'; warning?: string }
+
 export interface DiagramSession {
   renderFence(fence: DiagramFence, paths: { source: string; destination: string }):
     Promise<{ url: string; alt: string } | undefined>
   covers(path: string): boolean
   assetPath(path: string): string | undefined
-  drawing(path: string): { kind: 'converted'; assetPath: string } | { kind: 'failed' | 'out-of-scope' } | undefined
+  drawing(path: string): ExportDrawingStatus | undefined
+  /** Called for an unclassified embed. Source is the current note; origin is the outermost exported note. */
+  resolveEmbeddedFile?(target: { path: string; source: string; origin: string }):
+    ExportDrawingStatus | undefined | Promise<ExportDrawingStatus | undefined>
   close(): Promise<void>
 }

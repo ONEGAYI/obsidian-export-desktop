@@ -166,15 +166,22 @@ export function createTransformer(settings: ExportOptions, resolveWikiTarget: Wi
     }
   }
 
-  function embedDrawing(target: string, reference: Reference, files: readonly string[]): Event[] | undefined {
-    const drawing = diagrams?.drawing(target)
-    if (!drawing) return undefined
+  async function embedDrawing(target: string, reference: Reference, files: readonly string[]): Promise<Event[] | undefined> {
+    let drawing = diagrams?.drawing(target)
+    if (drawing === undefined && diagrams?.resolveEmbeddedFile) {
+      drawing = await diagrams.resolveEmbeddedFile({ path: target, source: at(files), origin: files[0] })
+    }
+    if (drawing === undefined) return undefined
     const adjusted = { ...withoutSize(reference), section: undefined }
     if (drawing.kind === 'converted') {
       if (reference.section !== undefined) {
         warn(target, "Section reference on Excalidraw drawing '" + target + "' has no image equivalent; embedding the whole drawing\n")
       }
       return linkEvents(drawing.assetPath, adjusted, files, true)
+    }
+    if (drawing.kind === 'degraded-link') {
+      if (drawing.warning) warn(target, drawing.warning)
+      return linkEvents(target, adjusted, files, false)
     }
     if (drawing.kind === 'out-of-scope') {
       warn(target, "Excalidraw drawing '" + target + "' is outside the export scope; the embed degrades to a plain link\n")
@@ -223,8 +230,10 @@ export function createTransformer(settings: ExportOptions, resolveWikiTarget: Wi
     if (settings.noRecursiveEmbeds && files.some(file => samePath(file, target))) {
       return [text('→ '), ...resolvedLink(target, reference, tree)]
     }
-    const drawing = embedDrawing(target, reference, tree)
-    if (drawing) return drawing
+    if (diagrams) {
+      const drawing = await embedDrawing(target, reference, files)
+      if (drawing) return drawing
+    }
     if (markdownFile(target)) {
       const embedded = await loadNote(target, signal)
       const chosen = reference.section === undefined
