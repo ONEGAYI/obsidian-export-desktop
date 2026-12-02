@@ -198,7 +198,8 @@ export async function exportVault(options: ExportOptions, runtime: ExportRuntime
 
   let primaryFailed = false
   try {
-    const worker = createTransformer(options, resolveWikiTarget, files, warn, signal, diagrams)
+    // Keep the built-in CLI renderer's Markdown output unchanged.
+    const worker = createTransformer(options, resolveWikiTarget, files, warn, signal, diagrams, hostDiagrams !== undefined)
     const jobs: { source: string; destination: string }[] = []
     if (one) {
       const destination = destinationMetadata?.isDirectory()

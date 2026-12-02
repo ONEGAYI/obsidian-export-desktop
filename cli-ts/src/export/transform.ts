@@ -11,6 +11,8 @@ import { selectBlock, selectSection } from './ranges.ts'
 
 type Reference = ReturnType<typeof parseWikiReference>
 type Warn = (path: string | null, message: string) => void
+type DrawingMarkup = { tag: Tag; after: Event[] }
+type LinkScope = { linkDepth: number; deferredDrawings: Event[] }
 
 const recursionLimit = 10
 const images = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp', '.svg'])
@@ -132,7 +134,7 @@ function localPathKey(...parts: string[]): string {
   return sep === '\\' ? path.toLowerCase() : path
 }
 
-export function createTransformer(settings: ExportOptions, resolveWikiTarget: WikiTargetResolver, vaultFiles: readonly string[], warn: Warn, signal?: AbortSignal, diagrams?: DiagramSession) {
+export function createTransformer(settings: ExportOptions, resolveWikiTarget: WikiTargetResolver, vaultFiles: readonly string[], warn: Warn, signal?: AbortSignal, diagrams?: DiagramSession, deferDrawingLinks = false) {
   const at = (files: readonly string[]) => files[files.length - 1]
   // Native destinations are relative to the current note, not wiki suffixes.
   // Only offer files from the filtered walk to the session, in their original spelling.
@@ -146,7 +148,7 @@ export function createTransformer(settings: ExportOptions, resolveWikiTarget: Wi
     const { base, root } = parse(path)
     if (root || base === '.' || base === '..' || path.endsWith('/') || path.endsWith(sep)) return
     const target = localFiles?.get(localPathKey(dirname(trimTrailingCurrentDirs(current)), path))
-    if (target === undefined || images.has(extname(target).toLowerCase())) return
+    if (target === undefined) return
     const hash = url.indexOf('#')
     return { target, section: hash < 0 ? undefined : url.slice(hash + 1) || undefined }
   }
@@ -195,7 +197,7 @@ export function createTransformer(settings: ExportOptions, resolveWikiTarget: Wi
     return diagrams?.drawing(target) ?? await diagrams?.resolveEmbeddedFile?.({ path: target, source: at(files), origin: files[0] })
   }
 
-  function drawingMarkup(target: string, drawing: ExportDrawingStatus, files: readonly string[], section?: string, title?: string): { tag: Tag; after: Event[] } {
+  function drawingMarkup(target: string, drawing: ExportDrawingStatus, files: readonly string[], section?: string, title?: string): DrawingMarkup {
     if (drawing.kind === 'converted') {
       if (section !== undefined) {
         warn(target, "Section reference on Excalidraw drawing '" + target + "' has no image equivalent; embedding the whole drawing\n")
@@ -216,14 +218,23 @@ export function createTransformer(settings: ExportOptions, resolveWikiTarget: Wi
     ] }
   }
 
-  async function embedDrawing(target: string, reference: Reference, files: readonly string[]): Promise<Event[] | undefined> {
-    const drawing = await drawingStatus(target, files)
-    if (drawing === undefined) return undefined
-    const { tag, after } = drawingMarkup(target, drawing, files, reference.section)
-    return [...wrap(tag, displayEvents({ ...withoutSize(reference), section: undefined })), ...after]
+  function drawingEvents({ tag, after }: DrawingMarkup, label: Event[], links?: LinkScope): Event[] {
+    if (tag.kind !== 'link' || !links?.linkDepth) return [...wrap(tag, label), ...after]
+    // Use the label in both links, without adding any link or image from the alt text.
+    const display = label.filter(event => (event.type !== 'start' && event.type !== 'end') ||
+      (event.tag.kind !== 'link' && event.tag.kind !== 'image'))
+    links.deferredDrawings.push(text(' '), ...wrap(tag, display), ...after)
+    return display
   }
 
-  async function sameFile(reference: Reference, original: readonly Event[], files: readonly string[]): Promise<Event[]> {
+  async function embedDrawing(target: string, reference: Reference, files: readonly string[], links?: LinkScope): Promise<Event[] | undefined> {
+    const drawing = await drawingStatus(target, files)
+    if (drawing === undefined) return undefined
+    return drawingEvents(drawingMarkup(target, drawing, files, reference.section),
+      displayEvents({ ...withoutSize(reference), section: undefined }), links)
+  }
+
+  async function sameFile(reference: Reference, original: readonly Event[], files: readonly string[], links?: LinkScope): Promise<Event[]> {
     if (!reference.section) return link(reference, files)
     const current = at(files)
     if (settings.noRecursiveEmbeds || files.filter(file => samePath(file, current)).length > 1) {
@@ -242,11 +253,11 @@ export function createTransformer(settings: ExportOptions, resolveWikiTarget: Wi
         warn(current, "Failed to re-read '" + current + "' for the whole-file fallback: " + errorMessage(error) + '\n')
       }
     }
-    return expand(selected ?? missingSection(reference.section, current, current, original), tree)
+    return expand(selected ?? missingSection(reference.section, current, current, original), tree, links)
   }
 
-  async function embed(reference: Reference, original: readonly Event[], files: readonly string[]): Promise<Event[]> {
-    if (reference.file === undefined) return sameFile(reference, original, files)
+  async function embed(reference: Reference, original: readonly Event[], files: readonly string[], links?: LinkScope): Promise<Event[]> {
+    if (reference.file === undefined) return sameFile(reference, original, files, links)
     const current = at(files)
     const resolution = await lookup(reference.file, current)
     if (resolution.type !== 'found') {
@@ -261,7 +272,7 @@ export function createTransformer(settings: ExportOptions, resolveWikiTarget: Wi
       return [text('→ '), ...resolvedLink(target, reference, tree)]
     }
     if (diagrams) {
-      const drawing = await embedDrawing(target, reference, files)
+      const drawing = await embedDrawing(target, reference, files, links)
       if (drawing) return drawing
     }
     if (markdownFile(target)) {
@@ -269,20 +280,22 @@ export function createTransformer(settings: ExportOptions, resolveWikiTarget: Wi
       const chosen = reference.section === undefined
         ? embedded.events
         : (cut(embedded.events, reference.section) ?? missingSection(reference.section, target, current, embedded.events))
-      return expand(chosen, tree)
+      return expand(chosen, tree, links)
     }
     const image = images.has(extname(target))
     return resolvedLink(target, image ? withoutSize(reference) : reference, tree, image)
   }
 
-  async function expand(events: readonly Event[], files: readonly string[]): Promise<Event[]> {
+  async function expand(events: readonly Event[], files: readonly string[],
+    links: LinkScope | undefined = deferDrawingLinks ? { linkDepth: 0, deferredDrawings: [] } : undefined,
+  ): Promise<Event[]> {
     const expanded: Event[] = []
     const isEmbedded = !samePath(files[0], at(files))
     const directoryFromOrigin = isEmbedded ? encodeDestination(relative(
       dirname(trimTrailingCurrentDirs(files[0])), dirname(trimTrailingCurrentDirs(at(files))),
     ).replaceAll('\\', '/')) : ''
     // Pair image boundaries by depth while leaving the alt events in the normal expansion pass.
-    const imageRewrites: (ReturnType<typeof drawingMarkup> | undefined)[] = []
+    const imageRewrites: ({ markup: DrawingMarkup; labelStart: number } | undefined)[] = []
     for (const [index, event] of events.entries()) {
       signal?.throwIfAborted()
       if (diagrams && (event.type === 'start' || event.type === 'end') && event.tag.kind === 'image') {
@@ -291,11 +304,10 @@ export function createTransformer(settings: ExportOptions, resolveWikiTarget: Wi
           if (local) {
             const drawing = await drawingStatus(local.target, files)
             if (drawing !== undefined) {
-              const replacement = drawingMarkup(local.target, drawing, files, local.section, event.tag.title)
-              imageRewrites.push(replacement)
-              expanded.push(start(replacement.tag))
+              const markup = drawingMarkup(local.target, drawing, files, local.section, event.tag.title)
+              imageRewrites.push({ markup, labelStart: expanded.length })
               const next = events[index + 1]
-              if (replacement.tag.kind === 'link' && next?.type === 'end' && next.tag.kind === 'image') {
+              if (markup.tag.kind === 'link' && next?.type === 'end' && next.tag.kind === 'image') {
                 expanded.push(text(basename(local.target)))
               }
               continue
@@ -305,17 +317,25 @@ export function createTransformer(settings: ExportOptions, resolveWikiTarget: Wi
         } else {
           const replacement = imageRewrites.pop()
           if (replacement) {
-            expanded.push(end(replacement.tag), ...replacement.after)
+            const label = expanded.splice(replacement.labelStart)
+            expanded.push(...drawingEvents(replacement.markup, label, links))
             continue
           }
         }
       }
       if (event.type !== 'wiki') {
         expanded.push(isEmbedded ? embeddedLink(event, directoryFromOrigin) : event)
+        if (links && (event.type === 'start' || event.type === 'end') && event.tag.kind === 'link') {
+          if (event.type === 'start') links.linkDepth++
+          else if (--links.linkDepth === 0) {
+            for (const deferred of links.deferredDrawings) expanded.push(deferred)
+            links.deferredDrawings.length = 0
+          }
+        }
         continue
       }
       const ref = parseWikiReference(event.text)
-      const addition = await (event.embed ? embed(ref, events, files) : link(ref, files))
+      const addition = await (event.embed ? embed(ref, events, files, links) : link(ref, files))
       for (const segment of addition) expanded.push(segment)
     }
     return expanded

@@ -74,6 +74,55 @@ test('native Markdown images degrade to clean links in a single-note export', as
   })))
 })
 
+test('linked drawing embeds defer fallbacks past the outer link and keep converted previews inside it', async t => {
+  const options = await fixture(t, {
+    'Note.md': [
+      '前文 [![架构图](Board.excalidraw.md)](https://example.com) 后文',
+      '[![[Board.excalidraw.md|架构图]]](https://example.com)',
+      '[![架构图][board] 和 ![[Board.excalidraw.md|示意图]]][outer]',
+      '[![范围外](Outside.excalidraw.md)](https://example.com)',
+      '[![[Failed.excalidraw.md|失败图]]](https://example.com)',
+      '[![架构图](Ready.excalidraw.md)](https://example.com)',
+      '[![[Ready.excalidraw.md|成品图]]][outer]',
+      '[board]: Board.excalidraw.md "图稿"', '[outer]: https://example.com "外层"',
+    ].join('\n\n'),
+    'Board.excalidraw.md': scene, 'Outside.excalidraw.md': scene,
+    'Failed.excalidraw.md': scene, 'Ready.excalidraw.md': scene,
+  })
+  const board = join(options.source, 'Board.excalidraw.md')
+  const outside = join(options.source, 'Outside.excalidraw.md')
+  const failed = join(options.source, 'Failed.excalidraw.md')
+  const ready = join(options.source, 'Ready.excalidraw.md')
+  const events: ExportEvent[] = []
+
+  await exportVault({ ...options, startAt: join(options.source, 'Note.md') }, {
+    emit: event => events.push(event),
+    createDiagramSession: () => session({
+      drawing(path) {
+        if (path === board) return { kind: 'degraded-link', warning: 'drawing preview unavailable' }
+        if (path === outside) return { kind: 'out-of-scope' }
+        if (path === failed) return { kind: 'failed' }
+        if (path === ready) return { kind: 'converted', assetPath: join(options.source, 'Ready.excalidraw.svg') }
+      },
+    }),
+  })
+
+  const hint = '\n*Excalidraw drawing not rendered; the link points at the original vault file*'
+  assert.equal(await readFile(join(options.destination, 'Note.md'), 'utf8'), [
+    '前文 [架构图](https://example.com) [架构图](Board.excalidraw.md) 后文',
+    '[架构图](https://example.com) [架构图](Board.excalidraw.md)',
+    '[架构图 和 示意图][outer] [架构图](Board.excalidraw.md "图稿") [示意图](Board.excalidraw.md)',
+    '[范围外](https://example.com) [范围外](Outside.excalidraw.md)' + hint,
+    '[失败图](https://example.com) [失败图](Failed.excalidraw.md)' + hint,
+    '[![架构图](Ready.excalidraw.svg)](https://example.com)',
+    '[![成品图](Ready.excalidraw.svg)][outer]', '[outer]: https://example.com "外层"',
+  ].join('\n\n') + '\n')
+  assert.deepEqual(events.filter(event => event.type === 'warning'), [
+    ...Array.from({ length: 4 }, () => ({ type: 'warning', path: board, message: 'drawing preview unavailable' })),
+    { type: 'warning', path: outside, message: `Excalidraw drawing '${outside}' is outside the export scope; the embed degrades to a plain link\n` },
+  ])
+})
+
 test('native Markdown images point to the converted asset when the drawing source is omitted', async t => {
   const options = await fixture(t, {
     'Note.md': [
@@ -110,6 +159,37 @@ test('native Markdown images point to the converted asset when the drawing sourc
   }])
 })
 
+test('a host session can replace an SVG while unclassified SVG and PNG images keep their links', async t => {
+  const options = await fixture(t, {
+    'Note.md': [
+      '![图](chart.svg)', '![引用图][chart]', '![标志](logo.svg)', '![照片][photo]', '![[Nested]]',
+      '[chart]: chart.svg', '[photo]: photo.png "照片预览"',
+    ].join('\n\n'),
+    'chart.svg': '<svg/>', 'logo.svg': '<svg/>', 'photo.png': 'original photo',
+    'sub/Nested.md': '![标志](logo.svg)\n\n![照片][photo]\n\n[photo]: photo.png "嵌入预览"',
+    'sub/logo.svg': '<svg/>', 'sub/photo.png': 'nested photo',
+  })
+  const drawing = join(options.source, 'chart.svg')
+  const asset = join(options.destination, 'chart.png')
+
+  await exportVault(options, {
+    async createDiagramSession() {
+      await writeFile(asset, 'rendered chart')
+      return session({
+        covers: path => path === drawing,
+        drawing: path => path === drawing ? { kind: 'converted', assetPath: join(options.source, 'chart.png') } : undefined,
+      })
+    },
+  })
+
+  assert.equal(await readFile(join(options.destination, 'Note.md'), 'utf8'), [
+    '![图](chart.png)', '![引用图](chart.png)', '![标志](logo.svg)', '![照片][photo]',
+    '![标志](sub/logo.svg)', '![照片](sub/photo.png "嵌入预览")', '[photo]: photo.png "照片预览"',
+  ].join('\n\n') + '\n')
+  await access(asset)
+  await assert.rejects(access(join(options.destination, 'chart.svg')), { code: 'ENOENT' })
+})
+
 test('a native image in an embedded note resolves locally but links from the exported note', async t => {
   const options = await fixture(t, {
     'notes/A.md': '![[B]]',
@@ -122,11 +202,12 @@ test('a native image in an embedded note resolves locally but links from the exp
   const origin = join(startAt, 'A.md')
   const source = join(options.source, 'library', 'B.md')
   const drawing = join(dirname(source), 'sub', 'Board.excalidraw.md')
+  const logo = join(dirname(source), 'logo.svg')
 
   await exportVault({ ...options, startAt }, {
     createDiagramSession: () => session({
       async resolveEmbeddedFile(target) {
-        if (target.path === source) return undefined
+        if (target.path === source || target.path === logo) return undefined
         assert.deepEqual(target, { path: drawing, source, origin })
         await writeFile(join(options.destination, 'Board preview.svg'), '<svg/>')
         return { kind: 'converted', assetPath: join(startAt, 'Board preview.svg') }
@@ -158,12 +239,14 @@ test('native images keep their original destinations unless the session classifi
     'archive/sub/Board.excalidraw.md': scene,
   })
 
+  const offered: string[] = []
   await exportVault({ ...options, startAt: join(options.source, 'notes', 'Note.md') }, {
     createDiagramSession: () => session({
-      drawing(path) { assert.equal(path, join(options.source, 'notes', 'Plain.md')) },
+      drawing(path) { offered.push(path) },
     }),
   })
 
+  assert.deepEqual(offered, ['logo.svg', 'Plain.md'].map(file => join(options.source, 'notes', file)))
   assert.equal(await readFile(join(options.destination, 'Note.md'), 'utf8'), markdown)
 })
 
