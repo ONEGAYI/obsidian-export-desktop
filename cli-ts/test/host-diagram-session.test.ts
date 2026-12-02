@@ -40,6 +40,133 @@ function session(methods: Partial<DiagramSession>): DiagramSession {
 const scene = '## Drawing\n\n```json\n{"elements":[]}\n```\n'
 const drawingNote = '---\nexcalidraw-plugin: parsed\n---\n\n' + scene
 
+test('native Markdown images degrade to clean links in a single-note export', async t => {
+  const options = await fixture(t, {
+    'Note.md': [
+      '![架构图](Board.excalidraw.md)', '![系统图][board]',
+      '![*组合* ![图标](logo.svg)](Board.excalidraw.md "说明") 后文',
+      '![](Sketch.md)', '[board]: Board.excalidraw.md',
+    ].join('\n\n'),
+    'Board.excalidraw.md': scene,
+    'Sketch.md': drawingNote,
+    'logo.svg': '<svg/>',
+  })
+  const drawing = join(options.source, 'Board.excalidraw.md')
+  const sketch = join(options.source, 'Sketch.md')
+  const events: ExportEvent[] = []
+
+  await exportVault({ ...options, startAt: join(options.source, 'Note.md') }, {
+    emit: event => events.push(event),
+    createDiagramSession: () => session({
+      drawing(path) {
+        if (path === drawing) return { kind: 'degraded-link', warning: 'drawing preview unavailable' }
+        if (path === sketch) return { kind: 'degraded-link' }
+      },
+    }),
+  })
+
+  assert.equal(await readFile(join(options.destination, 'Note.md'), 'utf8'), [
+    '[架构图](Board.excalidraw.md)', '[系统图](Board.excalidraw.md)',
+    '[*组合* ![图标](logo.svg)](Board.excalidraw.md "说明") 后文', '[Sketch.md](Sketch.md)',
+  ].join('\n\n') + '\n')
+  assert.deepEqual(events.filter(event => event.type === 'warning'), Array.from({ length: 3 }, () => ({
+    type: 'warning', path: drawing, message: 'drawing preview unavailable',
+  })))
+})
+
+test('native Markdown images point to the converted asset when the drawing source is omitted', async t => {
+  const options = await fixture(t, {
+    'Note.md': [
+      '![架构图](Board.excalidraw.md)', '![系统图][board]',
+      '![**细节**](Board%2Eexcalidraw.md?raw=1#Details "预览")', '![](Board.excalidraw.md)',
+      '[board]: Board.excalidraw.md "系统预览"',
+    ].join('\n\n'),
+    'Board.excalidraw.md': scene,
+  })
+  const drawing = join(options.source, 'Board.excalidraw.md')
+  const asset = 'Board.excalidraw.svg'
+  const events: ExportEvent[] = []
+
+  await exportVault(options, {
+    emit: event => events.push(event),
+    async createDiagramSession() {
+      await writeFile(join(options.destination, asset), '<svg/>')
+      return session({
+        covers: path => path === drawing,
+        drawing: path => path === drawing ? { kind: 'converted', assetPath: join(options.source, asset) } : undefined,
+      })
+    },
+  })
+
+  assert.equal(await readFile(join(options.destination, 'Note.md'), 'utf8'), [
+    '![架构图](Board.excalidraw.svg)', '![系统图](Board.excalidraw.svg "系统预览")',
+    '![**细节**](Board.excalidraw.svg "预览")', '![](Board.excalidraw.svg)',
+  ].join('\n\n') + '\n')
+  await access(join(options.destination, asset))
+  await assert.rejects(access(join(options.destination, 'Board.excalidraw.md')), { code: 'ENOENT' })
+  assert.deepEqual(events.filter(event => event.type === 'warning'), [{
+    type: 'warning', path: drawing,
+    message: `Section reference on Excalidraw drawing '${drawing}' has no image equivalent; embedding the whole drawing\n`,
+  }])
+})
+
+test('a native image in an embedded note resolves locally but links from the exported note', async t => {
+  const options = await fixture(t, {
+    'notes/A.md': '![[B]]',
+    'library/B.md': '![图](sub/Board.excalidraw.md)\n\n![普通][logo]\n\n[logo]: logo.svg "标志"',
+    'library/sub/Board.excalidraw.md': scene,
+    'archive/sub/Board.excalidraw.md': scene,
+    'library/logo.svg': '<svg/>',
+  })
+  const startAt = join(options.source, 'notes')
+  const origin = join(startAt, 'A.md')
+  const source = join(options.source, 'library', 'B.md')
+  const drawing = join(dirname(source), 'sub', 'Board.excalidraw.md')
+
+  await exportVault({ ...options, startAt }, {
+    createDiagramSession: () => session({
+      async resolveEmbeddedFile(target) {
+        if (target.path === source) return undefined
+        assert.deepEqual(target, { path: drawing, source, origin })
+        await writeFile(join(options.destination, 'Board preview.svg'), '<svg/>')
+        return { kind: 'converted', assetPath: join(startAt, 'Board preview.svg') }
+      },
+    }),
+  })
+
+  assert.equal(await readFile(join(options.destination, 'A.md'), 'utf8'),
+    '![图](Board%20preview.svg)\n\n![普通](../library/logo.svg "标志")\n')
+  await access(join(options.destination, 'Board preview.svg'))
+})
+
+test('native images keep their original destinations unless the session classifies them as drawings', async t => {
+  const markdown = [
+    '![logo](logo.svg)', '![remote](https://example.com/a.excalidraw.md)',
+    '![data](data:image/png;base64,AQ==)', '![absolute](/Board.excalidraw.md)',
+    '![anchor](#Board.excalidraw.md)', '![query](?Board.excalidraw.md)', '![empty]()',
+    '![missing](sub/Board.excalidraw.md)', '![malformed](Bad%zz.excalidraw.md)',
+    '![directory](Board.excalidraw.md/)', '![current-dir](Board.excalidraw.md/.)',
+    '![ignored](Ignored.excalidraw.md)', '![unclassified][note]', '[note]: Plain.md "普通笔记"',
+  ].join('\n\n') + '\n'
+  const options = await fixture(t, {
+    '.export-ignore': 'Ignored.excalidraw.md\n',
+    'notes/Note.md': markdown,
+    'notes/logo.svg': '<svg/>',
+    'notes/Board.excalidraw.md': scene,
+    'notes/Ignored.excalidraw.md': scene,
+    'notes/Plain.md': 'Ordinary Markdown.',
+    'archive/sub/Board.excalidraw.md': scene,
+  })
+
+  await exportVault({ ...options, startAt: join(options.source, 'notes', 'Note.md') }, {
+    createDiagramSession: () => session({
+      drawing(path) { assert.equal(path, join(options.source, 'notes', 'Plain.md')) },
+    }),
+  })
+
+  assert.equal(await readFile(join(options.destination, 'Note.md'), 'utf8'), markdown)
+})
+
 test('a single note can link to drawing sources without exposing the scene or failure prose', async t => {
   const options = await fixture(t, {
     'Note.md': [
@@ -190,7 +317,10 @@ test('a directory session renders fences and resolves nested embeds against thei
 
 test('an undefined host session leaves the configured CLI renderer behavior intact', async t => {
   const options = await fixture(t, {
-    'notes/Note.md': '![[Broken.excalidraw|坏图]]\n\n![[Outside.excalidraw.md|外部图]]',
+    'notes/Note.md': [
+      '![[Broken.excalidraw|坏图]]', '![[Outside.excalidraw.md|外部图]]',
+      '![原生坏图](Broken.excalidraw)', '![原生外部图](../Outside.excalidraw.md)',
+    ].join('\n\n'),
     'notes/Broken.excalidraw': '{"elements":[],"note":"FAIL"}',
     'Outside.excalidraw.md': 'Outside drawing contents.',
   })
@@ -206,21 +336,26 @@ test('an undefined host session leaves the configured CLI renderer behavior inta
   }
 
   await exportVault({ ...options, startAt: join(startAt, 'Note.md') }, runtime)
-  assert.equal(await readFile(output, 'utf8'), '[坏图](Broken.excalidraw)\n\nOutside drawing contents.\n')
+  assert.equal(await readFile(output, 'utf8'), [
+    '[坏图](Broken.excalidraw)', 'Outside drawing contents.',
+    '![原生坏图](Broken.excalidraw)', '![原生外部图](../Outside.excalidraw.md)',
+  ].join('\n\n') + '\n')
   assert.deepEqual(events.filter(event => event.type === 'warning'), [])
 
   const tools = await mockTools(t)
   events.length = 0
   await exportVault({ ...options, startAt, renderers: ['excalidraw'], diagramBins: tools.paths }, runtime)
   const failure = '*Excalidraw drawing not rendered; the link points at the original vault file*'
-  assert.equal(await readFile(output, 'utf8'),
-    `[坏图](Broken.excalidraw)\n${failure}\n\n[外部图](../Outside.excalidraw.md)\n${failure}\n`)
+  assert.equal(await readFile(output, 'utf8'), [
+    '[坏图](Broken.excalidraw)', '[外部图](../Outside.excalidraw.md)',
+    '[原生坏图](Broken.excalidraw)', '[原生外部图](../Outside.excalidraw.md)',
+  ].map(link => link + '\n' + failure).join('\n\n') + '\n')
   assert.ok(events.some(event => event.type === 'warning' && event.path === broken &&
     event.message.includes('renderer failed intentionally')))
-  assert.deepEqual(events.filter(event => event.type === 'warning' && event.path === outside), [{
-    type: 'warning', path: outside,
+  assert.deepEqual(events.filter(event => event.type === 'warning' && event.path === outside), [outside, outside].map(path => ({
+    type: 'warning', path,
     message: `Excalidraw drawing '${outside}' is outside the export scope; the embed degrades to a plain link\n`,
-  }])
+  })))
   assert.deepEqual(events.filter(event => event.type === 'file-skipped'), [{ type: 'file-skipped', path: broken }])
   assert.equal(factoryCalls, 2)
 })
