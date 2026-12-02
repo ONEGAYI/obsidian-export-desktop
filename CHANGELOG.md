@@ -2,6 +2,19 @@
 
 <!-- towncrier release notes start -->
 
+## [26.12.4](https://github.com/ONEGAYI/obsidian-export-desktop/tree/v26.12.4) - 2026-12-02
+
+本版扩展了 TypeScript 宿主导出会话的图稿降级状态，支持在保留原稿回退默认行为的同时覆盖目标路径或退化为纯显示文本。桌面端和 CLI 的运行要求不变。
+
+### New Features
+
+- `ExportDrawingStatus` 的 `degraded-link` 新增可选 `assetPath`（改指不同文件时移除段落锚点，省略时回退指向原稿并保留告警），并新增仅保留显示文本的 `degraded-text` 状态。 ([#54](https://github.com/ONEGAYI/obsidian-export-desktop/pull/54))
+
+### Fixes
+
+- 顶层宿主降级链接保留 alt 中的普通图片仅剥离嵌套链接；外链内包含未接管图片或已转换图稿时继续通过延迟队列输出内层降级链接，降级外图不再向外泄漏其 alt 内的延迟链接，并消除非 Markdown 附件嵌入的重复 `drawing()` 查询。 ([#54](https://github.com/ONEGAYI/obsidian-export-desktop/pull/54))
+
+
 ## [26.12.3](https://github.com/ONEGAYI/obsidian-export-desktop/tree/v26.12.3) - 2026-12-02
 
 本版为 TypeScript 导出引擎新增宿主图稿与未分类嵌入转换接口，并将同库原生 Markdown 图片及外层链接防嵌套保护纳入会话。桌面端和 CLI 的运行要求不变。
@@ -1309,6 +1322,7 @@ notable new feature.
 * Public release. [Nick Groenen]
 
 <!-- 变更链接 -->
+[26.12.4]: https://github.com/ONEGAYI/obsidian-export-desktop/compare/v26.12.3...v26.12.4
 [26.12.3]: https://github.com/ONEGAYI/obsidian-export-desktop/compare/v26.12.2...v26.12.3
 [26.12.2]: https://github.com/ONEGAYI/obsidian-export-desktop/compare/v26.12.0...v26.12.2
 [26.12.1]: https://github.com/ONEGAYI/obsidian-export-desktop/compare/v26.12.0...v26.12.1
