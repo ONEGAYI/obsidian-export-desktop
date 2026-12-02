@@ -1,5 +1,5 @@
 import { dirname, relative } from 'node:path'
-import type { DiagramFormat, DiagramRenderer } from '../contracts.ts'
+import type { DiagramFormat } from '../contracts.ts'
 
 const fnvOffset = 0xcbf29ce484222325n
 const fnvPrime = 0x100000001b3n
@@ -7,7 +7,7 @@ const fnvPrime = 0x100000001b3n
 /** Stable across runtimes and compatible with already-rendered Rust assets. */
 export function assetFilename(
   stem: string,
-  renderer: DiagramRenderer,
+  renderer: string,
   language: string,
   source: string,
   format: DiagramFormat,

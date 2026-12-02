@@ -4,6 +4,8 @@ import type { Stats } from 'node:fs'
 import { cpus } from 'node:os'
 import { basename, dirname } from 'node:path'
 import type { DiagramFence, DiagramSession, ExportOptions, ExportRuntime, WikiTargetResolver } from '../contracts.ts'
+import { assetFilename, imageUrl } from '../diagrams/assets.ts'
+import { isExcalidrawPath, markdownHasExcalidrawFrontmatter } from '../diagrams/excalidraw.ts'
 import { prepareDiagrams } from '../diagrams/index.ts'
 import { buildVaultIndex, resolveWikiFile, walkVault } from '../vault/index.ts'
 import { appendPath, pathUnder } from '../vault/paths.ts'
@@ -179,18 +181,25 @@ export async function exportVault(options: ExportOptions, runtime: ExportRuntime
     if (!(await pathStat(parent))) throw missingPath(parent)
   } else if (!one && !destinationMetadata) throw missingPath(options.destination)
 
-  const diagrams = options.renderers.length ? await prepareDiagrams({
-    files, startAt, destination: options.destination, renderers: options.renderers, format: options.diagramFormat,
-    bins: options.diagramBins, emit, warn, signal,
-    scanFences(_path, raw) {
-      const events = parseNoteEvents(raw)
-      const visible = options.comments === 'keep' ? events : rewriteComments(events, 'strip')
-      return fencedBlocks(visible).map(block => block.fence)
-    },
-  }) : undefined
+  function scanFences(_path: string, raw: string): readonly DiagramFence[] {
+    const events = parseNoteEvents(raw)
+    const visible = options.comments === 'keep' ? events : rewriteComments(events, 'strip')
+    return fencedBlocks(visible).map(block => block.fence)
+  }
 
+  const hostDiagrams = runtime.createDiagramSession ? await runtime.createDiagramSession({
+    files, startAt, destination: options.destination, format: options.diagramFormat, singleFile: one,
+    emit, warn, signal, scanFences, isExcalidrawPath, markdownHasExcalidrawFrontmatter, assetFilename, imageUrl,
+  }) : undefined
+  const diagrams = hostDiagrams ?? (options.renderers.length ? await prepareDiagrams({
+    files, startAt, destination: options.destination, renderers: options.renderers, format: options.diagramFormat,
+    bins: options.diagramBins, emit, warn, signal, scanFences,
+  }) : undefined)
+
+  let primaryFailed = false
   try {
-    const worker = createTransformer(options, resolveWikiTarget, warn, signal, diagrams)
+    // Keep the built-in CLI renderer's Markdown output unchanged.
+    const worker = createTransformer(options, resolveWikiTarget, files, warn, signal, diagrams, hostDiagrams !== undefined)
     const jobs: { source: string; destination: string }[] = []
     if (one) {
       const destination = destinationMetadata?.isDirectory()
@@ -203,6 +212,7 @@ export async function exportVault(options: ExportOptions, runtime: ExportRuntime
       }
     }
     const failures: FileExportError[] = []
+    signal?.throwIfAborted()
     emit({ type: 'start', total: jobs.length })
 
     async function run(source: string, destination: string): Promise<boolean> {
@@ -236,31 +246,46 @@ export async function exportVault(options: ExportOptions, runtime: ExportRuntime
       return true
     }
 
-    // Bound open files without promising an event order. Merge completions
-    // only after current workers settle so every run that started has an end.
+    // Bound open files without promising an event order. On a fatal error,
+    // stop taking new jobs but keep the session open until active jobs settle.
     let next = 0
     let cancelled = false
+    let fatal: { error: unknown } | undefined
     async function consume() {
-      while (next < jobs.length && (!options.failFast || failures.length === 0)) {
-        if (signal?.aborted) { cancelled = true; break }
-        const { source, destination } = jobs[next++]
-        try {
-          const written = await run(source, destination)
-          emit({ type: written ? 'file-done' : 'file-skipped', path: source })
-        } catch (error) {
+      try {
+        while (!fatal && next < jobs.length && (!options.failFast || failures.length === 0)) {
           if (signal?.aborted) { cancelled = true; break }
-          const failure = new FileExportError(source, error)
-          failures.push(failure)
-          emit({ type: 'file-failed', path: source, message: failure.message })
+          const { source, destination } = jobs[next++]
+          let written: boolean
+          try {
+            written = await run(source, destination)
+          } catch (error) {
+            if (signal?.aborted) { cancelled = true; break }
+            const failure = new FileExportError(source, error)
+            failures.push(failure)
+            emit({ type: 'file-failed', path: source, message: failure.message })
+            continue
+          }
+          emit({ type: written ? 'file-done' : 'file-skipped', path: source })
         }
+      } catch (error) {
+        fatal ??= { error }
       }
     }
     const concurrency = Math.min(jobs.length, Math.max(1, Math.min(16, cpus().length)))
     await Promise.all(Array.from({ length: concurrency }, consume))
+    if (fatal) throw fatal.error
     emit({ type: 'end', failed: failures.map(error => error.path) })
     if (cancelled) signal?.throwIfAborted()
     if (failures.length) throw (one || options.failFast ? finishError(failures[0]) : aggregateError(failures))
+  } catch (error) {
+    primaryFailed = true
+    throw error
   } finally {
-    await diagrams?.close()
+    try {
+      await diagrams?.close()
+    } catch (error) {
+      if (!primaryFailed) throw error
+    }
   }
 }
