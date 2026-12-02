@@ -1,6 +1,6 @@
 {
   "name": "@onegayi/obsidian-export-core",
-  "version": "26.12.2",
+  "version": "26.12.3",
   "private": true,
   "description": "Obsidian vault export and link-check engine",
   "license": "BSD-2-Clause-Patent",

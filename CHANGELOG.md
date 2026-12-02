@@ -2,6 +2,20 @@
 
 <!-- towncrier release notes start -->
 
+## [26.12.3](https://github.com/ONEGAYI/obsidian-export-desktop/tree/v26.12.3) - 2026-12-02
+
+本版为 TypeScript 导出引擎新增宿主图稿与未分类嵌入转换接口，并将同库原生 Markdown 图片及外层链接防嵌套保护纳入会话。桌面端和 CLI 的运行要求不变。
+
+### New Features
+
+- TypeScript 库通过 `ExportRuntime.createDiagramSession` 和 `DiagramSession.resolveEmbeddedFile` 支持宿主接入自定义图稿与未分类嵌入转换会话，并可通过 `degraded-link` 状态发出非阻塞降级警告、回退为普通链接。 ([#53](https://github.com/ONEGAYI/obsidian-export-desktop/pull/53))
+- 引用库内图稿或托管嵌入的原生 Markdown 图片（`![alt](...)`）一并进入宿主转换会话，按原链接形式区分是否重写。 ([#53](https://github.com/ONEGAYI/obsidian-export-desktop/pull/53))
+
+### Fixes
+
+- 外层 Markdown 链接内的未分类图稿或托管嵌入在启用宿主降级链接延迟时，改回保留普通相对或标准图片链接，避免生成失效的嵌套链接；遇到致命错误时先等待进行中的文件导出收敛再关闭会话。 ([#53](https://github.com/ONEGAYI/obsidian-export-desktop/pull/53))
+
+
 ## [26.12.2](https://github.com/ONEGAYI/obsidian-export-desktop/tree/v26.12.2) - 2026-12-01
 
 本版修复合并嵌入片段时的引用标签冲突，并包含 26.12.1 的相对路径修复与库接口。桌面端和 CLI 的运行要求不变。
@@ -1295,6 +1309,7 @@ notable new feature.
 * Public release. [Nick Groenen]
 
 <!-- 变更链接 -->
+[26.12.3]: https://github.com/ONEGAYI/obsidian-export-desktop/compare/v26.12.2...v26.12.3
 [26.12.2]: https://github.com/ONEGAYI/obsidian-export-desktop/compare/v26.12.0...v26.12.2
 [26.12.1]: https://github.com/ONEGAYI/obsidian-export-desktop/compare/v26.12.0...v26.12.1
 [26.12.0]: https://github.com/ONEGAYI/obsidian-export-desktop/compare/v26.11.0...v26.12.0
