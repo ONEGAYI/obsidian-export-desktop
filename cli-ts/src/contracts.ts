@@ -129,7 +129,10 @@ export interface DiagramOptions {
 export type ExportDrawingStatus =
   | { kind: 'converted'; assetPath: string }
   | { kind: 'failed' | 'out-of-scope' }
-  | { kind: 'degraded-link'; warning?: string }
+  /** Defaults to the original target. An assetPath in the source vault layout is linked relative to the exported note. */
+  | { kind: 'degraded-link'; assetPath?: string; warning?: string }
+  /** Keeps the display text without linking to the drawing. */
+  | { kind: 'degraded-text'; warning?: string }
 
 export interface DiagramSession {
   renderFence(fence: DiagramFence, paths: { source: string; destination: string }):

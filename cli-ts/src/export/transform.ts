@@ -11,7 +11,7 @@ import { selectBlock, selectSection } from './ranges.ts'
 
 type Reference = ReturnType<typeof parseWikiReference>
 type Warn = (path: string | null, message: string) => void
-type DrawingMarkup = { tag: Tag; after: Event[] }
+type DrawingMarkup = { tag?: Tag; after: Event[] }
 type LinkScope = { linkDepth: number; deferredDrawings: Event[] }
 
 const recursionLimit = 10
@@ -98,9 +98,9 @@ function sourceDestination(target: string, files: readonly string[]): string {
   return encodeDestination(relative(dirname(trimTrailingCurrentDirs(files[0])), target).replaceAll('\\', '/'))
 }
 
-function linkEvents(target: string, reference: Reference, files: readonly string[], image = false): Event[] {
+function linkEvents(target: string, reference: Reference, files: readonly string[], image = false, omitSection = false): Event[] {
   let url = sourceDestination(target, files)
-  if (reference.section) url += '#' + formatAnchor(reference.section)
+  if (!omitSection && reference.section) url += '#' + formatAnchor(reference.section)
   return wrap({ kind: image ? 'image' : 'link', url }, displayEvents(reference))
 }
 
@@ -134,7 +134,7 @@ function localPathKey(...parts: string[]): string {
   return sep === '\\' ? path.toLowerCase() : path
 }
 
-export function createTransformer(settings: ExportOptions, resolveWikiTarget: WikiTargetResolver, vaultFiles: readonly string[], warn: Warn, signal?: AbortSignal, diagrams?: DiagramSession, deferDrawingLinks = false) {
+export function createTransformer(settings: ExportOptions, resolveWikiTarget: WikiTargetResolver, vaultFiles: readonly string[], warn: Warn, signal?: AbortSignal, diagrams?: DiagramSession, isHostSession = false) {
   const at = (files: readonly string[]) => files[files.length - 1]
   // Native destinations are relative to the current note, not wiki suffixes.
   // Only offer files from the filtered walk to the session, in their original spelling.
@@ -165,6 +165,18 @@ export function createTransformer(settings: ExportOptions, resolveWikiTarget: Wi
   }
 
   function resolvedLink(target: string, reference: Reference, files: readonly string[], image = false): Event[] {
+    // Only hosts supply degraded statuses; the CLI's drawing lookup can read the target note.
+    const status = isHostSession ? diagrams?.drawing(target) : undefined
+    if (status?.kind === 'degraded-link') {
+      if (status.warning) warn(target, status.warning)
+      const destination = status.assetPath ?? target
+      const omitSection = localPathKey(target) !== localPathKey(destination)
+      return linkEvents(destination, reference, files, image, omitSection)
+    }
+    if (status?.kind === 'degraded-text') {
+      if (status.warning) warn(target, status.warning)
+      return displayEvents(reference)
+    }
     return linkEvents(diagrams?.assetPath(target) ?? target, reference, files, image)
   }
 
@@ -204,7 +216,12 @@ export function createTransformer(settings: ExportOptions, resolveWikiTarget: Wi
       }
       return { tag: { kind: 'image', url: sourceDestination(drawing.assetPath, files), title, linkKind: 'inline' }, after: [] }
     }
-    const tag: Tag = { kind: 'link', url: sourceDestination(target, files), title, linkKind: 'inline' }
+    if (drawing.kind === 'degraded-text') {
+      if (drawing.warning) warn(target, drawing.warning)
+      return { tag: undefined, after: [] }
+    }
+    const linkTarget = drawing.kind === 'degraded-link' ? drawing.assetPath ?? target : target
+    const tag: Tag = { kind: 'link', url: sourceDestination(linkTarget, files), title, linkKind: 'inline' }
     if (drawing.kind === 'degraded-link') {
       if (drawing.warning) warn(target, drawing.warning)
       return { tag, after: [] }
@@ -219,11 +236,15 @@ export function createTransformer(settings: ExportOptions, resolveWikiTarget: Wi
   }
 
   function drawingEvents({ tag, after }: DrawingMarkup, label: Event[], links?: LinkScope): Event[] {
-    if (tag.kind !== 'link' || !links?.linkDepth) return [...wrap(tag, label), ...after]
-    // Use the label in both links, without adding any link or image from the alt text.
+    if (tag && (!isHostSession || tag.kind === 'image')) return [...wrap(tag, label), ...after]
+    if (tag && !links?.linkDepth) {
+      const inner = label.filter(event => (event.type !== 'start' && event.type !== 'end') || event.tag.kind !== 'link')
+      return [...wrap(tag, inner), ...after]
+    }
+    // Keep the alt text's inline formatting without carrying over links or images.
     const display = label.filter(event => (event.type !== 'start' && event.type !== 'end') ||
       (event.tag.kind !== 'link' && event.tag.kind !== 'image'))
-    links.deferredDrawings.push(text(' '), ...wrap(tag, display), ...after)
+    if (tag && links) links.deferredDrawings.push(text(' '), ...wrap(tag, display), ...after)
     return display
   }
 
@@ -283,11 +304,12 @@ export function createTransformer(settings: ExportOptions, resolveWikiTarget: Wi
       return expand(chosen, tree, links)
     }
     const image = images.has(extname(target))
-    return resolvedLink(target, image ? withoutSize(reference) : reference, tree, image)
+    // embedDrawing already checked the drawing status.
+    return linkEvents(diagrams?.assetPath(target) ?? target, image ? withoutSize(reference) : reference, tree, image)
   }
 
   async function expand(events: readonly Event[], files: readonly string[],
-    links: LinkScope | undefined = deferDrawingLinks ? { linkDepth: 0, deferredDrawings: [] } : undefined,
+    links: LinkScope | undefined = isHostSession ? { linkDepth: 0, deferredDrawings: [] } : undefined,
   ): Promise<Event[]> {
     const expanded: Event[] = []
     const isEmbedded = !samePath(files[0], at(files))
@@ -295,7 +317,8 @@ export function createTransformer(settings: ExportOptions, resolveWikiTarget: Wi
       dirname(trimTrailingCurrentDirs(files[0])), dirname(trimTrailingCurrentDirs(at(files))),
     ).replaceAll('\\', '/')) : ''
     // Pair image boundaries by depth while leaving the alt events in the normal expansion pass.
-    const imageRewrites: ({ markup: DrawingMarkup; labelStart: number } | undefined)[] = []
+    // Only a degraded image discards the links deferred by its alt text.
+    const imageRewrites: ({ markup: DrawingMarkup; labelStart: number; deferredStart?: number } | undefined)[] = []
     for (const [index, event] of events.entries()) {
       signal?.throwIfAborted()
       if (diagrams && (event.type === 'start' || event.type === 'end') && event.tag.kind === 'image') {
@@ -305,9 +328,12 @@ export function createTransformer(settings: ExportOptions, resolveWikiTarget: Wi
             const drawing = await drawingStatus(local.target, files)
             if (drawing !== undefined) {
               const markup = drawingMarkup(local.target, drawing, files, local.section, event.tag.title)
-              imageRewrites.push({ markup, labelStart: expanded.length })
+              imageRewrites.push({
+                markup, labelStart: expanded.length,
+                deferredStart: markup.tag?.kind !== 'image' ? links?.deferredDrawings.length : undefined,
+              })
               const next = events[index + 1]
-              if (markup.tag.kind === 'link' && next?.type === 'end' && next.tag.kind === 'image') {
+              if (markup.tag?.kind !== 'image' && next?.type === 'end' && next.tag.kind === 'image') {
                 expanded.push(text(basename(local.target)))
               }
               continue
@@ -318,6 +344,9 @@ export function createTransformer(settings: ExportOptions, resolveWikiTarget: Wi
           const replacement = imageRewrites.pop()
           if (replacement) {
             const label = expanded.splice(replacement.labelStart)
+            if (links && replacement.deferredStart !== undefined) {
+              links.deferredDrawings.length = replacement.deferredStart
+            }
             expanded.push(...drawingEvents(replacement.markup, label, links))
             continue
           }
