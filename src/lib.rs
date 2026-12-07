@@ -1961,7 +1961,12 @@ impl<'a> Exporter<'a> {
 
         if let Some(section) = reference.section {
             link.push('#');
-            link.push_str(&format_anchor(section));
+            let anchor = if target_file.extension().is_some_and(|ext| ext == "md") {
+                format_section_anchor(section)
+            } else {
+                format_anchor(section)
+            };
+            link.push_str(&anchor);
         }
 
         let link_tag = Tag::Link {
@@ -2012,16 +2017,17 @@ fn reference_display_events(reference: ObsidianNoteReference<'_>) -> MarkdownEve
 /// The sentinels keep the text in one paragraph and out of the block parser's
 /// reach: unprefixed, an alias like `- dash` would parse as a list item, and
 /// unsuffixed, a trailing `#` would be trimmed as an ATX closing sequence.
-/// Both are format characters (U+2063 INVISIBLE SEPARATOR, U+2064 INVISIBLE
-/// PLUS) that render as nothing; they land inside the first and last `Text`
-/// events and are removed again below.
+/// Punctuation sentinels preserve inline delimiter boundaries, including for
+/// single-tilde strikethrough. They are removed from the first and last Text
+/// events before rendering.
 fn inline_markdown_events(text: &str) -> MarkdownEvents<'static> {
-    const OPEN: char = '\u{2063}';
-    const CLOSE: char = '\u{2064}';
+    const OPEN: char = '\u{2768}';
+    const CLOSE: char = '\u{2769}';
 
     let unescaped = text.replace("\\|", "|");
     let wrapped = format!("{OPEN}{unescaped}{CLOSE}");
-    let mut events: MarkdownEvents<'_> = Parser::new_ext(&wrapped, markdown_parser_options())
+    let markdown = unpad_inline_math(&wrapped);
+    let mut events: MarkdownEvents<'_> = Parser::new_ext(&markdown, markdown_parser_options())
         .filter(|event| {
             !matches!(
                 event,
@@ -2365,9 +2371,20 @@ struct RawNoteRef {
     start: usize,
 }
 
-fn append_inline_text(result: &mut String, event: &Event<'_>) {
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum HeadingMode {
+    Section,
+    Markdown,
+}
+
+fn append_inline_text(result: &mut String, event: &Event<'_>, mode: HeadingMode) {
     match event {
-        Event::Text(text) | Event::Code(text) | Event::InlineMath(text) => result.push_str(text),
+        Event::Text(text) | Event::Code(text) => result.push_str(text),
+        Event::InlineMath(text) => result.push_str(if mode == HeadingMode::Section {
+            text.trim()
+        } else {
+            text
+        }),
         Event::SoftBreak | Event::HardBreak => result.push(' '),
         _ => {}
     }
@@ -2377,6 +2394,49 @@ fn append_inline_text(result: &mut String, event: &Event<'_>) {
 /// NFC, then lowercased.
 fn normalized_heading(text: &str) -> String {
     text.nfc().collect::<String>().to_lowercase()
+}
+
+fn normalized_section_heading(text: &str) -> String {
+    normalized_heading(text.trim())
+}
+
+// The TS inline dialect accepts symmetric math padding; pulldown-cmark
+// leaves these spans as text. Strip padding in aliases and section queries
+// only, and never reinterpret dollars inside code, HTML, or existing math.
+fn unpad_inline_math(markdown: &str) -> std::borrow::Cow<'_, str> {
+    static PADDED: std::sync::LazyLock<regex::Regex> =
+        std::sync::LazyLock::new(|| regex::Regex::new(r"\$( +[^$\r\n]+ +)\$").unwrap());
+    if !markdown.contains("$ ") || !markdown.contains(" $") {
+        return std::borrow::Cow::Borrowed(markdown);
+    }
+    let text_ranges: Vec<_> = Parser::new_ext(markdown, markdown_parser_options())
+        .into_offset_iter()
+        .filter_map(|(event, span)| matches!(event, Event::Text(_)).then_some(span))
+        .collect();
+    let text_dollar = |at: usize| {
+        let before = markdown.as_bytes().get(..at).expect("valid match boundary");
+        let backslashes = before
+            .iter()
+            .rev()
+            .take_while(|&&byte| byte == b'\\')
+            .count();
+        backslashes.is_multiple_of(2)
+            && !before.ends_with(b"$")
+            && markdown.as_bytes().get(at.saturating_add(1)) != Some(&b'$')
+            && text_ranges.iter().any(|span| span.contains(&at))
+    };
+    PADDED.replace_all(markdown, |captures: &regex::Captures<'_>| {
+        let whole = captures.get(0).expect("whole match");
+        let formula = captures.get(1).expect("formula capture").as_str().trim();
+        if !formula.is_empty()
+            && text_dollar(whole.start())
+            && text_dollar(whole.end().saturating_sub(1))
+        {
+            format!("${formula}$")
+        } else {
+            whole.as_str().to_owned()
+        }
+    })
 }
 
 /// Re-parsing a section query as Markdown lets a reference like
@@ -2394,12 +2454,29 @@ fn normalized_heading(text: &str) -> String {
 /// in ` #` would not match. Reaching it needs all of Setext spelling,
 /// trailing ` #` and a verbatim reference at once, so it is accepted.
 fn aggregate_inline_text(text: &str) -> String {
+    section_query_text(text).0
+}
+
+fn section_query_text(text: &str) -> (String, bool) {
     let mut result = String::new();
-    let query = format!("# {text}");
-    for event in Parser::new_ext(&query, markdown_parser_options()) {
-        append_inline_text(&mut result, &event);
+    let query = format!("# {}", text.replace("\\|", "|"));
+    let markdown = unpad_inline_math(&query);
+    let mut has_code_or_math = false;
+    for event in Parser::new_ext(&markdown, markdown_parser_options()) {
+        has_code_or_math |= matches!(event, Event::Code(_) | Event::InlineMath(_));
+        append_inline_text(&mut result, &event, HeadingMode::Section);
     }
-    result
+    (result, has_code_or_math)
+}
+
+fn format_section_anchor(section: &str) -> String {
+    if !section.starts_with('^') && section.contains(['`', '$']) {
+        let (text, has_code_or_math) = section_query_text(section);
+        if has_code_or_math {
+            return format_anchor(&text);
+        }
+    }
+    format_anchor(section)
 }
 
 /// When `events[i]` opens a collapsed wikilink/embed — the canonical five
@@ -2407,7 +2484,12 @@ fn aggregate_inline_text(text: &str) -> String {
 /// reference displays; otherwise `None`. The collapsed shape is unambiguous:
 /// literal `[WIP]`-style brackets are replayed verbatim by the scanner and so
 /// never contain a second opening bracket.
-fn collapsed_ref_display(events: &[Event<'_>], i: usize, opener: &str) -> Option<String> {
+fn collapsed_ref_display(
+    events: &[Event<'_>],
+    i: usize,
+    opener: &str,
+    mode: HeadingMode,
+) -> Option<String> {
     if opener != "[" && opener != "![" {
         return None;
     }
@@ -2426,14 +2508,14 @@ fn collapsed_ref_display(events: &[Event<'_>], i: usize, opener: &str) -> Option
         return None;
     }
     let reference = ObsidianNoteReference::from_str(literal.as_ref());
-    let Some(label) = reference.label else {
+    if mode == HeadingMode::Markdown {
         return Some(reference.display());
-    };
+    }
     // Match the text rendered by an explicit alias, not its delimiters.
     // Reuse the display parser, including its handling of table pipe escapes.
     let mut display = String::new();
-    for event in inline_markdown_events(label) {
-        append_inline_text(&mut display, &event);
+    for event in reference_display_events(reference) {
+        append_inline_text(&mut display, &event, mode);
     }
     Some(display)
 }
@@ -2450,7 +2532,7 @@ fn collapsed_ref_display(events: &[Event<'_>], i: usize, opener: &str) -> Option
 /// headings share the name, the first match wins and same-named headings nested deeper
 /// are treated as regular content of that section.
 fn reduce_to_section<'a>(events: &[Event<'a>], section: &str) -> Option<MarkdownEvents<'a>> {
-    let section_normalized = normalized_heading(&aggregate_inline_text(section));
+    let section_normalized = normalized_section_heading(&aggregate_inline_text(section));
 
     let mut filtered_events = Vec::with_capacity(events.len());
     // Block containers (blockquotes, lists, …) that are currently open. The
@@ -2483,7 +2565,9 @@ fn reduce_to_section<'a>(events: &[Event<'a>], section: &str) -> Option<Markdown
         if in_heading {
             match event {
                 Event::Text(cowstr) => {
-                    if let Some(display) = collapsed_ref_display(events, i, cowstr) {
+                    if let Some(display) =
+                        collapsed_ref_display(events, i, cowstr, HeadingMode::Section)
+                    {
                         heading_text.push_str(&display);
                         // The other four Text events join the stream verbatim
                         // and are skipped below; they are neither container
@@ -2498,7 +2582,7 @@ fn reduce_to_section<'a>(events: &[Event<'a>], section: &str) -> Option<Markdown
                         heading_text.push_str(cowstr);
                     }
                 }
-                _ => append_inline_text(&mut heading_text, event),
+                _ => append_inline_text(&mut heading_text, event, HeadingMode::Section),
             }
         }
         match event {
@@ -2528,7 +2612,7 @@ fn reduce_to_section<'a>(events: &[Event<'a>], section: &str) -> Option<Markdown
                 // A same-named heading nested deeper than the target is simply part
                 // of the section content; only the first match starts the section.
                 if !currently_in_target_section
-                    && normalized_heading(&heading_text) == section_normalized
+                    && normalized_section_heading(&heading_text) == section_normalized
                 {
                     target_section_encountered = true;
                     currently_in_target_section = true;
@@ -3120,6 +3204,13 @@ mod tests {
         assert_eq!(aggregate_inline_text("my_note"), "my_note");
         assert_eq!(aggregate_inline_text("~~gone~~ tail"), "gone tail");
         assert_eq!(aggregate_inline_text("$x$ tail"), "x tail");
+    }
+
+    #[test]
+    fn test_section_math_padding_does_not_rewrite_literal_dollars() {
+        assert_eq!(aggregate_inline_text("Math $ x $"), "Math x");
+        assert_eq!(aggregate_inline_text("Code `$ x $`"), "Code $ x $");
+        assert_eq!(aggregate_inline_text(r"Escaped \$ x \$"), "Escaped $ x $");
     }
 
     #[test]

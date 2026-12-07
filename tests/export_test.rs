@@ -751,6 +751,12 @@ fn test_heading_wikilink_section_embeds() {
         "Code alias body.",
         "## [Math alias $x$](mid.md)",
         "Math alias body.",
+        "Leading alias body.",
+        "Padded math body.",
+        "Strike alias body.",
+        "[Padded code](target.md#pad-arg)",
+        "[Padded math](target.md#math-space-x)",
+        "[Read pipe](target.md#pipe-ab)",
         "[Read math](target.md#math-alias-x)",
     ] {
         assert!(
@@ -762,6 +768,11 @@ fn test_heading_wikilink_section_embeds() {
     }
     let (_, same_note_preview) = target.split_once("## Same note preview\n").unwrap();
     assert!(same_note_preview.contains("Code alias body."), "{}", target);
+
+    let summary = Exporter::new(tmp_dir.path().to_path_buf(), tmp_dir.path().to_path_buf())
+        .check()
+        .expect("output link check returned error");
+    assert_eq!(summary.broken_links(), 0, "{summary:#?}");
 }
 
 #[test]
@@ -778,6 +789,12 @@ fn test_check_heading_wikilink_sections_with_inline_aliases() {
     for raw in [
         "target#Code alias `arg`",
         "target#Math alias x",
+        "target#Leading arg",
+        "target#Math space x",
+        "target#draft",
+        "target#Pad ` arg `|Padded code",
+        "target#Math space $ x $|Padded math",
+        r"target#Pipe `a\|b`\|Read pipe",
         r"target#Math alias $x$\|Read math",
         "#Code alias arg",
         "target.md#code-alias-arg",

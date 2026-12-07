@@ -6,7 +6,7 @@ import { gfm } from 'micromark-extension-gfm'
 import { math } from 'micromark-extension-math'
 import type { Blockquote, Definition, Nodes, Paragraph } from 'mdast'
 import type { NoteAnalysis } from '../contracts.ts'
-import { displayWikiReference, parseWikiReference } from '../vault/references.ts'
+import { displayWikiReference, formatAnchor, parseWikiReference, type WikiReference } from '../vault/references.ts'
 import { text, wrap, type Event, type Tag } from './events.ts'
 import { blockIds } from './ranges.ts'
 import { readFrontmatter, type Frontmatter } from './frontmatter.ts'
@@ -334,23 +334,27 @@ export function parseNoteEvents(raw: string): Event[] {
   return parseMarkdown(raw).events
 }
 
-const literalWiki = (raw: string) => '[[' + raw + ']]'
-
-function displayFromWiki(raw: string): string {
-  const reference = parseWikiReference(raw)
-  // Explicit aliases are Markdown, but derived file and fragment names are
-  // literal, just as when rendering the link.
-  return reference.label === undefined
-    ? displayWikiReference(reference)
-    : inlineText(parseAlias(reference.label), literalWiki)
+export function referenceDisplayEvents(reference: WikiReference): Event[] {
+  return reference.label ? parseAlias(reference.label) : [text(displayWikiReference(reference))]
 }
 
-export function inlineText(events: readonly Event[], wikiDisplay = displayFromWiki): string {
+type HeadingTextMode = 'section' | 'query' | 'markdown'
+
+export function inlineText(events: readonly Event[], mode: HeadingTextMode = 'section'): string {
   let content = ''
   for (const event of events) {
-    if (event.type === 'text' || event.type === 'code' || event.type === 'math') content += event.value
+    if (event.type === 'text' || event.type === 'code') content += event.value
+    else if (event.type === 'math') content += mode === 'markdown' ? event.value : event.value.trim()
     else if (event.type === 'softBreak' || event.type === 'hardBreak') content += ' '
-    else if (event.type === 'wiki') content += wikiDisplay(event.text)
+    else if (event.type === 'wiki') {
+      if (mode === 'query') content += '[[' + event.text + ']]'
+      else {
+        const reference = parseWikiReference(event.text)
+        content += mode === 'markdown'
+          ? displayWikiReference(reference)
+          : inlineText(referenceDisplayEvents(reference), 'query')
+      }
+    }
   }
   return content
 }
@@ -359,20 +363,37 @@ export function analyzeNote(raw: string): NoteAnalysis {
   const { events, markdownLinks } = parseNote(raw)
   const wikirefs = []
   const headings = []
+  const markdownHeadings = []
   let headingStart = -1
   for (const [index, event] of events.entries()) {
     if (event.type === 'wiki') wikirefs.push({ text: event.text, embed: event.embed, offset: event.offset })
     if (event.type === 'start' && event.tag.kind === 'heading') headingStart = index
     if (event.type === 'end' && event.tag.kind === 'heading' && headingStart >= 0) {
-      headings.push(inlineText(events.slice(headingStart + 1, index)))
+      const heading = events.slice(headingStart + 1, index)
+      headings.push(inlineText(heading))
+      markdownHeadings.push(inlineText(heading, 'markdown'))
       headingStart = -1
     }
   }
-  return { wikirefs, markdownLinks, headings, blocks: blockIds(events) }
+  return { wikirefs, markdownLinks, headings, markdownHeadings, blocks: blockIds(events) }
+}
+
+function sectionQueryEvents(raw: string): Event[] {
+  return parseMarkdown('# ' + raw.replaceAll('\\|', '|')).events
 }
 
 export function aggregateInlineText(raw: string): string {
-  return inlineText(parseMarkdown('# ' + raw).events, literalWiki)
+  return inlineText(sectionQueryEvents(raw), 'query')
+}
+
+export function formatSectionAnchor(raw: string): string {
+  if (raw.startsWith('^') || !/[\x60$]/u.test(raw)) return formatAnchor(raw)
+  const events = sectionQueryEvents(raw)
+  // Resolve code/math padding without changing established fragments such
+  // as the underscores in a formatted heading reference.
+  return formatAnchor(events.some(event => event.type === 'code' || event.type === 'math')
+    ? inlineText(events, 'query')
+    : raw)
 }
 
 /** Inline alias context: no block markers or trailing ATX # are consumed. */

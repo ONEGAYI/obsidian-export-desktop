@@ -62,12 +62,17 @@ test('wikilink alias headings embed by their visible text', async t => {
   for (const expected of [
     '## [Code alias `arg`](mid.md)', 'Code alias body.',
     '## [Math alias $x$](mid.md)', 'Math alias body.',
+    'Leading alias body.', 'Padded math body.', 'Strike alias body.',
+    '[Padded code](target.md#pad-arg)', '[Padded math](target.md#math-space-x)',
+    '[Read pipe](target.md#pipe-ab)',
     '[Read math](target.md#math-alias-x)',
   ]) assert.ok(note.includes(expected), 'Missing ' + expected + ':\n' + note)
 
   const target = readFileSync(join(destination, 'target.md'), 'utf8')
   assert.ok(target.split('## Same note preview\n')[1]?.includes('Code alias body.'), target)
   assert.deepEqual(events.filter(event => event.type === 'warning'), [])
+  const output = await checkVault(defaults(destination, destination))
+  assert.deepEqual(output.reports.filter(report => report.status.type !== 'ok'), [])
 })
 
 test('one-file export uses the full vault for resolution and a destination filename as given', async t => {

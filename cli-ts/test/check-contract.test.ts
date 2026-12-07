@@ -81,10 +81,23 @@ test('wikilink alias headings resolve section references by their visible text',
   assert.deepEqual(summary.reports.filter(report => report.status.type !== 'ok'), []);
   for (const raw of [
     'target#Code alias `arg`', 'target#Math alias x',
+    'target#Leading arg', 'target#Math space x', 'target#draft',
+    'target#Pad ` arg `|Padded code', 'target#Math space $ x $|Padded math',
+    'target#Pipe `a\\|b`\\|Read pipe',
     'target#Math alias $x$\\|Read math', '#Code alias arg', 'target.md#code-alias-arg',
   ]) {
     assert.equal(summary.reports.find(report => report.raw === raw)?.status.type, 'ok', raw);
   }
+});
+
+test('hand-written Markdown fragments can still use the legacy wikilink heading slug', async t => {
+  const source = await createVault(t, {
+    'mid.md': '',
+    'target.md': '## [[mid|Pad ` arg `]]\n',
+    'note.md': '[Legacy](target.md#pad--arg-)\n',
+  });
+  const summary = await checker.checkVault({source, ...defaults});
+  assert.equal(summary.reports.find(report => report.raw === 'target.md#pad--arg-')?.status.type, 'ok');
 });
 
 test('invalid UTF-8 yields one unreadable-file report but does not end the check', async t => {

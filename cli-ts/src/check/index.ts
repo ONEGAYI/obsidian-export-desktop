@@ -2,13 +2,14 @@ import { readFile, realpath, stat } from 'node:fs/promises';
 import { dirname, extname, isAbsolute, toNamespacedPath } from 'node:path';
 import type { CheckOptions, CheckSummary, LinkCheckReport, LinkCheckStatus, NoteAnalysis } from '../contracts.ts';
 import { aggregateInlineText, analyzeNote } from '../export/note-analysis.ts';
-import { normalizeHeading } from '../export/ranges.ts';
+import { normalizeHeading, normalizeSectionHeading } from '../export/ranges.ts';
 import { buildVaultIndex, formatAnchor, parseWikiReference, resolveWikiFile, walkVault } from '../vault/index.ts';
 import type { VaultIndex } from '../vault/index.ts';
 import { appendPath, normalizeLexically, pathUnder } from '../vault/paths.ts';
 
 type NoteResult =
-  | { type: 'note'; note: NoteAnalysis; lines: LineIndex; headings: ReadonlySet<string>; anchors: ReadonlySet<string> }
+  | { type: 'note'; note: NoteAnalysis; lines: LineIndex; sections: ReadonlySet<string>;
+      headings: ReadonlySet<string>; anchors: ReadonlySet<string> }
   | { type: 'unreadable'; message: string; readError: boolean };
 
 const ok: LinkCheckStatus = { type: 'ok' };
@@ -111,7 +112,10 @@ class Notes {
     }
     return {
       type: 'note', note, lines: new LineIndex(raw),
-      headings: new Set(note.headings.map(normalizeHeading)), anchors: anchorSet(note.headings),
+      sections: new Set(note.headings.map(normalizeSectionHeading)),
+      headings: new Set([...note.headings, ...note.markdownHeadings].map(normalizeHeading)),
+      // Keep hand-written Markdown links to existing source-vault slugs.
+      anchors: new Set([...anchorSet(note.headings), ...anchorSet(note.markdownHeadings)]),
     };
   }
 }
@@ -138,7 +142,7 @@ async function wikiStatus(text: string, source: string, root: string, index: Vau
     const block = section.slice(1);
     return parsed.note.blocks.has(block) ? ok : {type: 'missing-block', target: relative, block};
   }
-  return parsed.headings.has(normalizeHeading(aggregateInlineText(section)))
+  return parsed.sections.has(normalizeSectionHeading(aggregateInlineText(section)))
     ? ok
     : {type: 'missing-section', target: relative, section};
 }

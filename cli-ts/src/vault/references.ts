@@ -1,4 +1,8 @@
 import { dirname, isAbsolute } from 'node:path';
+import type { Nodes } from 'mdast';
+import { fromMarkdown } from 'mdast-util-from-markdown';
+import { mathFromMarkdown } from 'mdast-util-math';
+import { math } from 'micromark-extension-math';
 import { appendPath, compareUtf8, normalizeLexically, pathDepth, pathUnder } from './paths.ts';
 
 export interface WikiReference {
@@ -13,12 +17,40 @@ function trimRust(text: string): string {
   return text.replace(/^\p{White_Space}+|\p{White_Space}+$/gu, '');
 }
 
+// A table escapes both a literal pipe and the alias separator. Ignore
+// separators inside Markdown code/math spans even if their pipe is escaped.
+function splitSectionAlias(raw: string): [section: string, label?: string] {
+  const spans: [start: number, end: number][] = [];
+  function collect(node: Nodes) {
+    const {start, end} = node.position ?? {};
+    if ((node.type === 'inlineCode' || node.type === 'inlineMath') &&
+      start?.offset !== undefined && end?.offset !== undefined) {
+      spans.push([start.offset, end.offset]);
+    } else if ('children' in node) {
+      for (const child of node.children) collect(child);
+    }
+  }
+  const prefix = '# ';
+  collect(fromMarkdown(prefix + raw, {extensions: [math()], mdastExtensions: [mathFromMarkdown()]}));
+  for (const pipe of raw.matchAll(/\|/gu)) {
+    const at = pipe.index!;
+    const offset = at + prefix.length;
+    if (spans.some(([start, end]) => offset >= start && offset < end)) continue;
+    return [raw.slice(0, at).replace(/\\$/u, ''), raw.slice(at + 1)];
+  }
+  return [raw];
+}
+
 export function parseWikiReference(text: string): WikiReference {
   const fields = wikiReference.exec(text)?.groups;
   if (!fields) return {label: text};
   const file = fields.file && trimRust(fields.file);
-  const section = fields.section && trimRust(fields.section);
-  const label = fields.label;
+  let rawSection: string | undefined = fields.section;
+  let label: string | undefined = fields.label;
+  if (label !== undefined && rawSection && /[\x60$]/u.test(rawSection)) {
+    [rawSection, label] = splitSectionAlias(text.slice((fields.file?.length ?? 0) + 1));
+  }
+  const section = rawSection && trimRust(rawSection);
   if (!file && !section && !label) return {label: text};
   return {...file && {file}, ...section && {section}, ...label && {label}};
 }
