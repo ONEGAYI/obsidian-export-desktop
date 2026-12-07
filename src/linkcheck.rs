@@ -24,17 +24,20 @@ use std::sync::{Arc, Mutex};
 use pulldown_cmark::{Event, Parser, Tag, TagEnd};
 use rayon::prelude::*;
 use snafu::ResultExt;
-use unicode_normalization::UnicodeNormalization;
 
 use crate::references::ObsidianNoteReference;
 use crate::{
     aggregate_inline_text,
+    append_inline_text,
     collapsed_ref_display,
     format_anchor,
     normalize_lexically,
+    normalized_heading,
+    normalized_section_heading,
     vault_contents,
     ExportError,
     Exporter,
+    HeadingMode,
     RawNoteRef,
     VaultIndex,
 };
@@ -206,7 +209,7 @@ impl LineIndex {
 /// the same aggregation `reduce_to_section` performs when matching section
 /// references (formatting dropped, inline code/math kept, collapsed
 /// wikilinks counted by their display text).
-fn headings_of(events: &[Event<'_>]) -> Vec<String> {
+fn headings_of(events: &[Event<'_>], mode: HeadingMode) -> Vec<String> {
     let mut headings = Vec::new();
     let mut in_heading = false;
     let mut heading_text = String::new();
@@ -226,28 +229,20 @@ fn headings_of(events: &[Event<'_>]) -> Vec<String> {
             }
             _ if in_heading => match event {
                 Event::Text(text) => {
-                    if let Some(display) = collapsed_ref_display(events, i, text) {
+                    if let Some(display) = collapsed_ref_display(events, i, text, mode) {
                         heading_text.push_str(&display);
                         i = i.saturating_add(4);
                     } else {
                         heading_text.push_str(text);
                     }
                 }
-                Event::Code(text) | Event::InlineMath(text) => heading_text.push_str(text),
-                Event::SoftBreak | Event::HardBreak => heading_text.push(' '),
-                _ => {}
+                _ => append_inline_text(&mut heading_text, event, mode),
             },
             _ => {}
         }
         i = i.saturating_add(1);
     }
     headings
-}
-
-/// The normalized form headings and section queries are compared with:
-/// NFC, then lowercased.
-fn normalized_heading(text: &str) -> String {
-    text.nfc().collect::<String>().to_lowercase()
 }
 
 /// GitHub-style anchors for a document's headings, in document order: the
@@ -277,6 +272,7 @@ fn deduped_anchors(headings: &[String]) -> impl Iterator<Item = String> + '_ {
 /// section.
 #[derive(Default)]
 struct TargetInfo {
+    sections: HashSet<String>,
     headings: HashSet<String>,
     anchors: HashSet<String>,
     unreadable: Option<String>,
@@ -293,13 +289,24 @@ impl TargetInfo {
                 }
             }
         };
-        let mut info = Self::default();
-        let headings = headings_of(&events);
-        for (heading, anchor) in headings.iter().zip(deduped_anchors(&headings)) {
-            info.headings.insert(normalized_heading(heading));
-            info.anchors.insert(anchor);
+        let sections = headings_of(&events, HeadingMode::Section);
+        let markdown = headings_of(&events, HeadingMode::Markdown);
+        Self {
+            sections: sections
+                .iter()
+                .map(|h| normalized_section_heading(h))
+                .collect(),
+            headings: sections
+                .iter()
+                .chain(&markdown)
+                .map(|h| normalized_heading(h))
+                .collect(),
+            // Keep the established source-vault slugs for hand-written links.
+            anchors: deduped_anchors(&sections)
+                .chain(deduped_anchors(&markdown))
+                .collect(),
+            unreadable: None,
         }
-        info
     }
 }
 
@@ -507,11 +514,11 @@ fn check_obsidian_ref(
     // Section matching reuses the exporter's semantics: the aggregate of the
     // reference text, Unicode-normalized and lowercased, must equal some
     // heading of the target. Same-file targets can use their own events.
-    let normalized = normalized_heading(&aggregate_inline_text(section));
+    let normalized = normalized_section_heading(&aggregate_inline_text(section));
     let found = if target == source {
-        headings_of(events)
+        headings_of(events, HeadingMode::Section)
             .iter()
-            .any(|h| normalized_heading(h) == normalized)
+            .any(|h| normalized_section_heading(h) == normalized)
     } else {
         let info = cached_target_info(&target, cache);
         if let Some(message) = &info.unreadable {
@@ -519,7 +526,7 @@ fn check_obsidian_ref(
                 message: message.clone(),
             });
         }
-        info.headings.contains(&normalized)
+        info.sections.contains(&normalized)
     };
     if found {
         make(LinkCheckStatus::Ok)
@@ -644,12 +651,20 @@ fn check_markdown_dest(
     let slug = format_anchor(fragment);
     let normalized = normalized_heading(fragment);
     let found = if target == source {
-        let headings = headings_of(events);
-        let same_file = headings
+        [HeadingMode::Section, HeadingMode::Markdown]
             .iter()
-            .zip(deduped_anchors(&headings))
-            .any(|(heading, anchor)| anchor == slug || normalized_heading(heading) == normalized);
-        same_file
+            .copied()
+            .any(|mode| {
+                let headings = headings_of(events, mode);
+                let matched =
+                    headings
+                        .iter()
+                        .zip(deduped_anchors(&headings))
+                        .any(|(heading, anchor)| {
+                            anchor == slug || normalized_heading(heading) == normalized
+                        });
+                matched
+            })
     } else {
         let info = cached_target_info(&target, cache);
         if let Some(message) = &info.unreadable {
@@ -1024,6 +1039,19 @@ mod tests {
         write(&root, "note.md", "[[target#总纲：三份形态，两个断口]]\n");
         let summary = check(&root);
         assert_eq!(summary.broken_links(), 0, "{:#?}", summary);
+    }
+
+    #[test]
+    fn markdown_fragments_keep_legacy_wikilink_heading_anchors() {
+        let root = TempDir::new().unwrap();
+        write(&root, "mid.md", "");
+        write(&root, "target.md", "## [[mid|Pad ` arg `]]\n");
+        write(&root, "note.md", "[Legacy](target.md#pad--arg-)\n");
+        let summary = check(&root);
+        assert_eq!(
+            report_for(&summary, "target.md#pad--arg-").status,
+            LinkCheckStatus::Ok
+        );
     }
 
     #[test]

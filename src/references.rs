@@ -1,6 +1,7 @@
 use std::fmt;
 use std::sync::LazyLock;
 
+use pulldown_cmark::{Event, Parser};
 use regex::Regex;
 
 static OBSIDIAN_NOTE_LINK_RE: LazyLock<Regex> = LazyLock::new(|| {
@@ -11,6 +12,38 @@ static OBSIDIAN_NOTE_LINK_RE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"^(?P<file>(?:[^#|\\]|\\[^|]|\\$)+)??(#(?P<section>.*?))??(\\?\|(?P<label>.*?))??$")
         .unwrap()
 });
+
+// A table escapes both a literal pipe and the alias separator. For a
+// formatted section, honor the parser's code/math spans before splitting.
+fn split_section_alias(raw: &str) -> (&str, Option<&str>) {
+    let prefix = "# ";
+    let heading = format!("{prefix}{raw}");
+    let spans: Vec<_> = Parser::new_ext(&heading, crate::markdown_parser_options())
+        .into_offset_iter()
+        .filter_map(|(event, span)| {
+            matches!(
+                event,
+                Event::Code(_) | Event::InlineMath(_) | Event::DisplayMath(_)
+            )
+            .then_some(span)
+        })
+        .collect();
+
+    for (at, _) in raw.match_indices('|') {
+        if spans
+            .iter()
+            .any(|span| span.contains(&at.saturating_add(prefix.len())))
+        {
+            continue;
+        }
+        let (section, tail) = raw.split_at(at);
+        return (
+            section.strip_suffix('\\').unwrap_or(section),
+            tail.strip_prefix('|'),
+        );
+    }
+    (raw, None)
+}
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
 /// `ObsidianNoteReference` represents the structure of a `[[note]]` or `![[embed]]` reference.
@@ -94,14 +127,18 @@ impl ObsidianNoteReference<'_> {
             .name("file")
             .map(|v| v.as_str().trim())
             .filter(|v| !v.is_empty());
-        let label = captures
-            .name("label")
-            .map(|v| v.as_str())
-            .filter(|v| !v.is_empty());
-        let section = captures
-            .name("section")
-            .map(|v| v.as_str().trim())
-            .filter(|v| !v.is_empty());
+        let (section, label) = match (captures.name("section"), captures.name("label")) {
+            (Some(captured), Some(_)) if captured.as_str().contains(['`', '$']) => {
+                let raw = text
+                    .get(captured.start()..)
+                    .expect("valid capture boundary");
+                let (section, label) = split_section_alias(raw);
+                (Some(section), label)
+            }
+            (section, label) => (section.map(|v| v.as_str()), label.map(|v| v.as_str())),
+        };
+        let section = section.map(str::trim).filter(|v| !v.is_empty());
+        let label = label.filter(|v| !v.is_empty());
 
         // Degenerate inputs like `#` or `|` leave every component empty. Keep the raw
         // text as the label so that rendering the reference can never fail.

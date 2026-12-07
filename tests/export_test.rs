@@ -17,6 +17,7 @@ use obsidian_export::{
     ExportEvent,
     Exporter,
     FrontmatterStrategy,
+    LinkCheckStatus,
     MissingSectionStrategy,
 };
 use pretty_assertions::assert_eq;
@@ -744,6 +745,69 @@ fn test_heading_wikilink_section_embeds() {
         "heading wikilink expands in the source note, got: {:?}",
         target
     );
+
+    for expected in [
+        "## [Code alias `arg`](mid.md)",
+        "Code alias body.",
+        "## [Math alias $x$](mid.md)",
+        "Math alias body.",
+        "Leading alias body.",
+        "Padded math body.",
+        "Strike alias body.",
+        "[Padded code](target.md#pad-arg)",
+        "[Padded math](target.md#math-space-x)",
+        "[Read pipe](target.md#pipe-ab)",
+        "[Read math](target.md#math-alias-x)",
+    ] {
+        assert!(
+            actual.contains(expected),
+            "missing {:?} in:\n{}",
+            expected,
+            actual
+        );
+    }
+    let (_, same_note_preview) = target.split_once("## Same note preview\n").unwrap();
+    assert!(same_note_preview.contains("Code alias body."), "{}", target);
+
+    let summary = Exporter::new(tmp_dir.path().to_path_buf(), tmp_dir.path().to_path_buf())
+        .check()
+        .expect("output link check returned error");
+    assert_eq!(summary.broken_links(), 0, "{summary:#?}");
+}
+
+#[test]
+fn test_check_heading_wikilink_sections_with_inline_aliases() {
+    let tmp_dir = TempDir::new().expect("failed to make tempdir");
+    let summary = Exporter::new(
+        PathBuf::from("tests/testdata/input/heading-wikilink/"),
+        tmp_dir.path().to_path_buf(),
+    )
+    .check()
+    .expect("link check returned error");
+
+    assert_eq!(summary.broken_links(), 0, "{summary:#?}");
+    for raw in [
+        "target#Code alias `arg`",
+        "target#Math alias x",
+        "target#Leading arg",
+        "target#Math space x",
+        "target#draft",
+        "target#Pad ` arg `|Padded code",
+        "target#Math space $ x $|Padded math",
+        r"target#Pipe `a\|b`\|Read pipe",
+        r"target#Math alias $x$\|Read math",
+        "#Code alias arg",
+        "target.md#code-alias-arg",
+    ] {
+        assert!(
+            summary
+                .reports
+                .iter()
+                .any(|report| report.raw == raw && report.status == LinkCheckStatus::Ok),
+            "missing successful report for {:?}",
+            raw
+        );
+    }
 }
 
 #[test]

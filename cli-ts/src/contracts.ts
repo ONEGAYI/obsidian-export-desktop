@@ -87,6 +87,7 @@ export interface NoteAnalysis {
   wikirefs: readonly { text: string; embed: boolean; offset: number }[]
   markdownLinks: readonly { destination: string; image: boolean; offset: number }[]
   headings: readonly string[]
+  markdownHeadings: readonly string[]
   blocks: ReadonlySet<string>
 }
 

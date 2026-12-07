@@ -2,11 +2,11 @@
 import { readFile } from 'node:fs/promises'
 import { basename, dirname, extname, parse, posix, relative, resolve, sep } from 'node:path'
 import type { DiagramSession, ExportDrawingStatus, ExportOptions, WikiTargetResolver } from '../contracts.ts'
-import { displayWikiReference, formatAnchor, parseWikiReference } from '../vault/index.ts'
+import { formatAnchor, parseWikiReference } from '../vault/index.ts'
 import { pathUnder } from '../vault/paths.ts'
 import { end, start, text, wrap, type Event, type Tag } from './events.ts'
 import { FrontmatterDecodeError } from './frontmatter.ts'
-import { aggregateInlineText, inlineText, parseAlias, parseNote, type ParsedNote } from './note-analysis.ts'
+import { aggregateInlineText, formatSectionAnchor, inlineText, parseNote, referenceDisplayEvents, type ParsedNote } from './note-analysis.ts'
 import { selectBlock, selectSection } from './ranges.ts'
 
 type Reference = ReturnType<typeof parseWikiReference>
@@ -73,18 +73,10 @@ function samePath(a: string, b: string): boolean {
   return a === b || pathUnder(a, b)?.length === 0
 }
 
-function displayEvents(reference: Reference): Event[] {
-  return reference.label ? parseAlias(reference.label) : [text(displayWikiReference(reference))]
-}
-
-function headingText(events: readonly Event[]): string {
-  return inlineText(events, raw => displayWikiReference(parseWikiReference(raw)))
-}
-
 function cut(events: readonly Event[], section: string): Event[] | undefined {
   return section.startsWith('^')
     ? selectBlock(events, section.slice(1))
-    : selectSection(events, aggregateInlineText(section), headingText)
+    : selectSection(events, aggregateInlineText(section), inlineText)
 }
 
 function encodeDestination(path: string): string {
@@ -100,8 +92,11 @@ function sourceDestination(target: string, files: readonly string[]): string {
 
 function linkEvents(target: string, reference: Reference, files: readonly string[], image = false, omitSection = false): Event[] {
   let url = sourceDestination(target, files)
-  if (!omitSection && reference.section) url += '#' + formatAnchor(reference.section)
-  return wrap({ kind: image ? 'image' : 'link', url }, displayEvents(reference))
+  if (!omitSection && reference.section) {
+    const section = reference.section
+    url += '#' + (markdownFile(target) ? formatSectionAnchor(section) : formatAnchor(section))
+  }
+  return wrap({ kind: image ? 'image' : 'link', url }, referenceDisplayEvents(reference))
 }
 
 function withoutSize(reference: Reference): Reference {
@@ -175,7 +170,7 @@ export function createTransformer(settings: ExportOptions, resolveWikiTarget: Wi
     }
     if (status?.kind === 'degraded-text') {
       if (status.warning) warn(target, status.warning)
-      return displayEvents(reference)
+      return referenceDisplayEvents(reference)
     }
     return linkEvents(diagrams?.assetPath(target) ?? target, reference, files, image)
   }
@@ -186,7 +181,7 @@ export function createTransformer(settings: ExportOptions, resolveWikiTarget: Wi
     const target = await lookup(reference.file, current)
     if (target.type !== 'found') {
       warnUnresolved('referenced', reference, current, target.type)
-      return wrap({ kind: 'emphasis' }, displayEvents(reference))
+      return wrap({ kind: 'emphasis' }, referenceDisplayEvents(reference))
     }
     return resolvedLink(target.path, reference, files)
   }
@@ -252,7 +247,7 @@ export function createTransformer(settings: ExportOptions, resolveWikiTarget: Wi
     const drawing = await drawingStatus(target, files)
     if (drawing === undefined) return undefined
     return drawingEvents(drawingMarkup(target, drawing, files, reference.section),
-      displayEvents({ ...withoutSize(reference), section: undefined }), links)
+      referenceDisplayEvents({ ...withoutSize(reference), section: undefined }), links)
   }
 
   async function sameFile(reference: Reference, original: readonly Event[], files: readonly string[], links?: LinkScope): Promise<Event[]> {

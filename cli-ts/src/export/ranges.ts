@@ -5,13 +5,14 @@ const sectionContainers = new Set<Tag['kind']>(['quote', 'list', 'item', 'footno
 const inline = new Set<Tag['kind']>(['emphasis', 'strong', 'strike', 'link', 'image'])
 const trailingMarker = / \^([A-Za-z0-9-]+)$/
 const standaloneMarker = /^\^([A-Za-z0-9-]+)$/
-const fold = (value: string) => value.normalize('NFC').toLowerCase()
+export const normalizeHeading = (value: string) => value.normalize('NFC').toLowerCase()
+export const normalizeSectionHeading = (value: string) => normalizeHeading(value.trim())
 
 /** Cut raw note events before expanding child references, including the
  * heading itself. A heading nested inside a child embed does not participate
  * in this match or truncate the selected section later. */
 export function selectSection(events: readonly Event[], query: string, headingText: (events: readonly Event[]) => string): Event[] | undefined {
-  const wanted = fold(query)
+  const wanted = normalizeSectionHeading(query)
   const containers: Tag[] = []
   let heading = -1
   let level = 0
@@ -29,7 +30,7 @@ export function selectSection(events: readonly Event[], query: string, headingTe
     if (event.type === 'start' && sectionContainers.has(event.tag.kind)) containers.push(event.tag)
     else if (event.type === 'end' && sectionContainers.has(event.tag.kind)) containers.pop()
     else if (event.type === 'end' && event.tag.kind === 'heading' && heading >= 0 && !selected &&
-      fold(headingText(events.slice(heading + 1, index))) === wanted) {
+      normalizeSectionHeading(headingText(events.slice(heading + 1, index))) === wanted) {
       cutoff = level
       selected = [...containers.map(start), ...events.slice(heading, index + 1)]
     }
