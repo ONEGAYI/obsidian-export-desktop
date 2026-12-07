@@ -2365,10 +2365,22 @@ struct RawNoteRef {
     start: usize,
 }
 
-/// Aggregate the inline text of a section query the same way heading
-/// aggregation does inside [] (formatting events dropped,
-/// Text/Code/InlineMath kept). Re-parsing the query as markdown makes a
-/// reference like `![[note#*Target* Heading]]` match the heading it renders
+fn append_inline_text(result: &mut String, event: &Event<'_>) {
+    match event {
+        Event::Text(text) | Event::Code(text) | Event::InlineMath(text) => result.push_str(text),
+        Event::SoftBreak | Event::HardBreak => result.push(' '),
+        _ => {}
+    }
+}
+
+/// The normalized form headings and section queries are compared with:
+/// NFC, then lowercased.
+fn normalized_heading(text: &str) -> String {
+    text.nfc().collect::<String>().to_lowercase()
+}
+
+/// Re-parsing a section query as Markdown lets a reference like
+/// `![[note#*Target* Heading]]` match the heading it renders
 /// to, while word-internal underscores (`my_note`) stay untouched.
 ///
 /// The query is parsed as heading *inline* content (a `# ` prefix turns the
@@ -2385,11 +2397,7 @@ fn aggregate_inline_text(text: &str) -> String {
     let mut result = String::new();
     let query = format!("# {text}");
     for event in Parser::new_ext(&query, markdown_parser_options()) {
-        match event {
-            Event::Text(t) | Event::Code(t) | Event::InlineMath(t) => result.push_str(&t),
-            Event::SoftBreak | Event::HardBreak => result.push(' '),
-            _ => {}
-        }
+        append_inline_text(&mut result, &event);
     }
     result
 }
@@ -2417,7 +2425,17 @@ fn collapsed_ref_display(events: &[Event<'_>], i: usize, opener: &str) -> Option
     if second.as_ref() != "[" || close.as_ref() != "]" || end.as_ref() != "]" {
         return None;
     }
-    Some(ObsidianNoteReference::from_str(literal.as_ref()).display())
+    let reference = ObsidianNoteReference::from_str(literal.as_ref());
+    let Some(label) = reference.label else {
+        return Some(reference.display());
+    };
+    // Match the text rendered by an explicit alias, not its delimiters.
+    // Reuse the display parser, including its handling of table pipe escapes.
+    let mut display = String::new();
+    for event in inline_markdown_events(label) {
+        append_inline_text(&mut display, &event);
+    }
+    Some(display)
 }
 
 /// Reduce a given `MarkdownEvents` to just those elements which are children of the given section
@@ -2432,10 +2450,7 @@ fn collapsed_ref_display(events: &[Event<'_>], i: usize, opener: &str) -> Option
 /// headings share the name, the first match wins and same-named headings nested deeper
 /// are treated as regular content of that section.
 fn reduce_to_section<'a>(events: &[Event<'a>], section: &str) -> Option<MarkdownEvents<'a>> {
-    let section_normalized = aggregate_inline_text(section)
-        .nfc()
-        .collect::<String>()
-        .to_lowercase();
+    let section_normalized = normalized_heading(&aggregate_inline_text(section));
 
     let mut filtered_events = Vec::with_capacity(events.len());
     // Block containers (blockquotes, lists, …) that are currently open. The
@@ -2483,16 +2498,7 @@ fn reduce_to_section<'a>(events: &[Event<'a>], section: &str) -> Option<Markdown
                         heading_text.push_str(cowstr);
                     }
                 }
-                // Inline code and math inside a heading surface as these
-                // events instead of Text; their literal text still counts
-                // towards the heading name.
-                Event::Code(cowstr) | Event::InlineMath(cowstr) => {
-                    heading_text.push_str(cowstr);
-                }
-                Event::SoftBreak | Event::HardBreak => {
-                    heading_text.push(' ');
-                }
-                _ => {}
+                _ => append_inline_text(&mut heading_text, event),
             }
         }
         match event {
@@ -2522,7 +2528,7 @@ fn reduce_to_section<'a>(events: &[Event<'a>], section: &str) -> Option<Markdown
                 // A same-named heading nested deeper than the target is simply part
                 // of the section content; only the first match starts the section.
                 if !currently_in_target_section
-                    && heading_text.nfc().collect::<String>().to_lowercase() == section_normalized
+                    && normalized_heading(&heading_text) == section_normalized
                 {
                     target_section_encountered = true;
                     currently_in_target_section = true;

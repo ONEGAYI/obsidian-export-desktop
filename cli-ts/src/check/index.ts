@@ -2,6 +2,7 @@ import { readFile, realpath, stat } from 'node:fs/promises';
 import { dirname, extname, isAbsolute, toNamespacedPath } from 'node:path';
 import type { CheckOptions, CheckSummary, LinkCheckReport, LinkCheckStatus, NoteAnalysis } from '../contracts.ts';
 import { aggregateInlineText, analyzeNote } from '../export/note-analysis.ts';
+import { normalizeHeading } from '../export/ranges.ts';
 import { buildVaultIndex, formatAnchor, parseWikiReference, resolveWikiFile, walkVault } from '../vault/index.ts';
 import type { VaultIndex } from '../vault/index.ts';
 import { appendPath, normalizeLexically, pathUnder } from '../vault/paths.ts';
@@ -42,10 +43,6 @@ function displayPath(path: string): string {
 
 function displayRel(root: string, path: string): string {
   return pathUnder(root, path)?.join('/') ?? displayPath(path);
-}
-
-function normalizedHeading(heading: string): string {
-  return heading.normalize('NFC').toLowerCase();
 }
 
 function anchorSet(headings: readonly string[]): ReadonlySet<string> {
@@ -114,7 +111,7 @@ class Notes {
     }
     return {
       type: 'note', note, lines: new LineIndex(raw),
-      headings: new Set(note.headings.map(normalizedHeading)), anchors: anchorSet(note.headings),
+      headings: new Set(note.headings.map(normalizeHeading)), anchors: anchorSet(note.headings),
     };
   }
 }
@@ -141,7 +138,7 @@ async function wikiStatus(text: string, source: string, root: string, index: Vau
     const block = section.slice(1);
     return parsed.note.blocks.has(block) ? ok : {type: 'missing-block', target: relative, block};
   }
-  return parsed.headings.has(normalizedHeading(aggregateInlineText(section)))
+  return parsed.headings.has(normalizeHeading(aggregateInlineText(section)))
     ? ok
     : {type: 'missing-section', target: relative, section};
 }
@@ -201,7 +198,7 @@ async function markdownStatus(
     const block = fragment.slice(1);
     return parsed.note.blocks.has(block) ? ok : {type: 'missing-block', target: relative, block};
   }
-  return parsed.headings.has(normalizedHeading(fragment)) || parsed.anchors.has(formatAnchor(fragment))
+  return parsed.headings.has(normalizeHeading(fragment)) || parsed.anchors.has(formatAnchor(fragment))
     ? ok
     : {type: 'missing-section', target: relative, section: fragment};
 }

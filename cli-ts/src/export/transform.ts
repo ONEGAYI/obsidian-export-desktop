@@ -77,14 +77,10 @@ function displayEvents(reference: Reference): Event[] {
   return reference.label ? parseAlias(reference.label) : [text(displayWikiReference(reference))]
 }
 
-function headingText(events: readonly Event[]): string {
-  return inlineText(events, raw => displayWikiReference(parseWikiReference(raw)))
-}
-
 function cut(events: readonly Event[], section: string): Event[] | undefined {
   return section.startsWith('^')
     ? selectBlock(events, section.slice(1))
-    : selectSection(events, aggregateInlineText(section), headingText)
+    : selectSection(events, aggregateInlineText(section), inlineText)
 }
 
 function encodeDestination(path: string): string {

@@ -52,6 +52,24 @@ test('default export honors markdown goldens and copies binary assets', async t 
   assert.deepEqual(events.at(-1), { type: 'end', failed: [] })
 })
 
+test('wikilink alias headings embed by their visible text', async t => {
+  const destination = mkdtempSync(join(tmpdir(), 'obsidian-export-ts-heading-alias-'))
+  t.after(() => rmSync(destination, { recursive: true, force: true }))
+  const events: ExportEvent[] = []
+  await exportVault(defaults(input('heading-wikilink'), destination), { emit: event => events.push(event) })
+
+  const note = readFileSync(join(destination, 'note.md'), 'utf8')
+  for (const expected of [
+    '## [Code alias `arg`](mid.md)', 'Code alias body.',
+    '## [Math alias $x$](mid.md)', 'Math alias body.',
+    '[Read math](target.md#math-alias-x)',
+  ]) assert.ok(note.includes(expected), 'Missing ' + expected + ':\n' + note)
+
+  const target = readFileSync(join(destination, 'target.md'), 'utf8')
+  assert.ok(target.split('## Same note preview\n')[1]?.includes('Code alias body.'), target)
+  assert.deepEqual(events.filter(event => event.type === 'warning'), [])
+})
+
 test('one-file export uses the full vault for resolution and a destination filename as given', async t => {
   const directory = mkdtempSync(join(tmpdir(), 'obsidian-export-ts-start-at-'))
   t.after(() => rmSync(directory, { recursive: true, force: true }))

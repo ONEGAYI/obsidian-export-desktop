@@ -24,14 +24,15 @@ use std::sync::{Arc, Mutex};
 use pulldown_cmark::{Event, Parser, Tag, TagEnd};
 use rayon::prelude::*;
 use snafu::ResultExt;
-use unicode_normalization::UnicodeNormalization;
 
 use crate::references::ObsidianNoteReference;
 use crate::{
     aggregate_inline_text,
+    append_inline_text,
     collapsed_ref_display,
     format_anchor,
     normalize_lexically,
+    normalized_heading,
     vault_contents,
     ExportError,
     Exporter,
@@ -233,21 +234,13 @@ fn headings_of(events: &[Event<'_>]) -> Vec<String> {
                         heading_text.push_str(text);
                     }
                 }
-                Event::Code(text) | Event::InlineMath(text) => heading_text.push_str(text),
-                Event::SoftBreak | Event::HardBreak => heading_text.push(' '),
-                _ => {}
+                _ => append_inline_text(&mut heading_text, event),
             },
             _ => {}
         }
         i = i.saturating_add(1);
     }
     headings
-}
-
-/// The normalized form headings and section queries are compared with:
-/// NFC, then lowercased.
-fn normalized_heading(text: &str) -> String {
-    text.nfc().collect::<String>().to_lowercase()
 }
 
 /// GitHub-style anchors for a document's headings, in document order: the

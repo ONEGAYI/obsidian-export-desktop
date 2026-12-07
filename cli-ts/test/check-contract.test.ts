@@ -76,6 +76,17 @@ test('checking only one subdirectory keeps the whole vault as the resolution bou
   assert.ok(summary.reports.every(({source}) => source === 'docs/source.md'));
 });
 
+test('wikilink alias headings resolve section references by their visible text', async () => {
+  const summary = await checker.checkVault({source: fixture('heading-wikilink'), ...defaults});
+  assert.deepEqual(summary.reports.filter(report => report.status.type !== 'ok'), []);
+  for (const raw of [
+    'target#Code alias `arg`', 'target#Math alias x',
+    'target#Math alias $x$\\|Read math', '#Code alias arg', 'target.md#code-alias-arg',
+  ]) {
+    assert.equal(summary.reports.find(report => report.raw === raw)?.status.type, 'ok', raw);
+  }
+});
+
 test('invalid UTF-8 yields one unreadable-file report but does not end the check', async t => {
   const root = await createVault(t, {
     'bad.md': Uint8Array.of(0xff),

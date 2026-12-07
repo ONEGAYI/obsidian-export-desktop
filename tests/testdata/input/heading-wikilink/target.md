@@ -13,3 +13,15 @@ mixed heading content.
 ## After
 
 after content.
+
+## [[mid|Code alias `arg`]]
+
+Code alias body.
+
+## [[mid\|Math alias $x$]]
+
+Math alias body.
+
+## Same note preview
+
+![[#Code alias arg]]

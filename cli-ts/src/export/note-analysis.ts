@@ -334,7 +334,16 @@ export function parseNoteEvents(raw: string): Event[] {
   return parseMarkdown(raw).events
 }
 
-const displayFromWiki = (raw: string) => displayWikiReference(parseWikiReference(raw))
+const literalWiki = (raw: string) => '[[' + raw + ']]'
+
+function displayFromWiki(raw: string): string {
+  const reference = parseWikiReference(raw)
+  // Explicit aliases are Markdown, but derived file and fragment names are
+  // literal, just as when rendering the link.
+  return reference.label === undefined
+    ? displayWikiReference(reference)
+    : inlineText(parseAlias(reference.label), literalWiki)
+}
 
 export function inlineText(events: readonly Event[], wikiDisplay = displayFromWiki): string {
   let content = ''
@@ -363,7 +372,7 @@ export function analyzeNote(raw: string): NoteAnalysis {
 }
 
 export function aggregateInlineText(raw: string): string {
-  return inlineText(parseMarkdown('# ' + raw).events, wiki => '[[' + wiki + ']]')
+  return inlineText(parseMarkdown('# ' + raw).events, literalWiki)
 }
 
 /** Inline alias context: no block markers or trailing ATX # are consumed. */
